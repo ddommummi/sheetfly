@@ -55,6 +55,9 @@
       <button id="fit-width" class="btn" type="button" data-s-title="zoomFitWidth">너비</button>
       <button id="fit-page" class="btn" type="button" data-s-title="zoomFitPage">쪽</button>
     </div>
+    <button id="print-btn" class="btn ic doc-only" type="button" data-s-title="printTitle">
+      <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M4.5 6V2.5h7V6M4.5 11.5h-2V6h11v5.5h-2M4.5 9.5h7v4h-7z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span data-s="print">인쇄</span>
+    </button>
     <button id="search-btn" class="btn doc-only" type="button" data-s="search" data-s-title="searchTitle">검색</button>
     <button id="theme-btn" class="btn" type="button">테마: 자동</button>
   </header>
@@ -94,6 +97,14 @@
     </div>
   </div>
 
+  <div id="print-progress" class="overlay" role="status" hidden>
+    <div class="overlay-card">
+      <div class="spinner" aria-hidden="true"></div>
+      <p id="print-progress-text"></p>
+      <button id="print-cancel" class="btn" type="button" data-s="cancel">취소</button>
+    </div>
+  </div>
+
   <div id="error" class="error" role="alert" hidden>
     <div class="error-body">
       <strong id="error-title"></strong>
@@ -124,6 +135,7 @@
     <span class="notice" data-s="hancomNotice"></span>
   </footer>
 
+  <div id="print-root" class="print-root" aria-hidden="true"></div>
   <p id="status" class="sr-only" role="status" aria-live="polite"></p>
   <input id="file-input" type="file" accept=".hwp,.hwpx,.docx,.doc,.rtf,.xlsx,.xls,.pptx,.ppt" hidden>
   <script type="module" src="%MAIN%"></script>

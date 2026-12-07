@@ -223,3 +223,15 @@ body[data-dirty] .file-name::after { content: " ●"; color: var(--accent); }
 .ruler-mk.first { top: 0; clip-path: polygon(0 0, 100% 0, 50% 100%); }
 .ruler-mk.left { bottom: 0; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 .ruler-mk.right { bottom: 0; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+
+/* 인쇄: 화면용 UI는 모두 숨기고 #print-root(모든 쪽을 그려 둔 영역)만 찍는다. @page 크기는 print.js가 넣는다 */
+.print-root { display: none; }
+@media print {
+  html, body[data-printing] { height: auto; background: #fff; }
+  body[data-printing] { display: block; }
+  body[data-printing] > *:not(#print-root) { display: none !important; }
+  body[data-printing] #print-root { display: block; }
+  .print-page { position: relative; overflow: hidden; background: #fff; break-after: page; break-inside: avoid; }
+  .print-page:last-child { break-after: auto; }
+  .print-page > img { display: block; width: 100%; height: 100%; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
