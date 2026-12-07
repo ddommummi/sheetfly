@@ -59,14 +59,14 @@ before(async () => {
 });
 after(async () => { await browser?.close(); server?.close(); if (dist) rmSync(dist, { recursive: true, force: true }); });
 
-async function openDoc({ delay = 0 } = {}) {
+async function openDoc({ delay = 0, early = false } = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const page = await ctx.newPage();
   page.__rec = instrument(page, url);
   page.__ctx = ctx;
   if (delay) await page.route('**/fake-worker.js', async (r) => r.fulfill({ contentType: 'text/javascript', body: FAKE_WORKER.replace('self.__delay || 0', String(delay)) }));
   // window.print를 가로채 기록한다. 인쇄 영역 상태도 그 순간에 찍어 둔다(대화상자가 열려 있는 동안의 상태).
-  await page.addInitScript(() => {
+  await page.addInitScript((early) => {
     window.__prints = [];
     window.print = () => {
       const root = document.getElementById('print-root');
@@ -76,14 +76,20 @@ async function openDoc({ delay = 0 } = {}) {
         loaded: [...root.querySelectorAll('img')].every((i) => i.complete && i.naturalWidth > 0),
         names: [...root.querySelectorAll('.print-page')].map((p) => p.style.getPropertyValue('page')),
       });
+      if (early) window.dispatchEvent(new Event('afterprint'));   // 안드로이드 Chrome: print()가 곧바로 돌아오고 afterprint도 곧바로 온다
     };
-  });
+  }, early);
   await page.goto(url + '/');
   await page.setInputFiles('#file-input', { name: 'a.hwp', mimeType: 'application/octet-stream', buffer: Buffer.from('x') });
   await waitState(page, 'ready', 15000);
   return page;
 }
-const afterprint = (page) => page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+// 대화상자가 닫혔다: afterprint 뒤 사용자가 화면을 다시 만지면(유예 시간 뒤) 정리된다
+const afterprint = async (page) => {
+  await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+  await page.waitForTimeout(600);
+  await page.evaluate(() => window.dispatchEvent(new Event('pointerdown')));
+};
 const printState = (page) => page.evaluate(() => ({
   printing: document.body.dataset.printing ?? null,
   children: document.getElementById('print-root').children.length,
@@ -170,6 +176,39 @@ test('afterprint를 주지 않는 브라우저: 정리 없이 다시 인쇄해�
   assert.equal(await page.evaluate(() => document.querySelectorAll('.print-page').length), PAGES.length);
   assert.equal((await printState(page)).pageSheets, 1, '@page 규칙도 하나만');
   await afterprint(page);
+  await finish(page);
+});
+
+test('안드로이드 Chrome 흉내: afterprint가 print() 직후 와도 인쇄 영역이 남아, 뒤늦게 만들어지는 미리보기가 문서 쪽만 찍는다 (사이트 전체가 찍히던 회귀)', async () => {
+  const page = await openDoc({ early: true });
+  await page.click('#print-btn');
+  await page.waitForFunction(() => window.__prints.length === 1, null, { timeout: 10000 });
+  await page.waitForTimeout(300);   // 시스템 미리보기는 afterprint보다 한참 뒤에 화면을 읽는다
+  const s = await printState(page);
+  assert.equal(s.printing, '1', 'afterprint만으로는 정리하지 않는다');
+  assert.equal(s.children, PAGES.length);
+  const pdf = (await page.pdf({ preferCSSPageSize: true, printBackground: true })).toString('latin1');
+  assert.equal([...pdf.matchAll(/\/MediaBox/g)].length, PAGES.length, '앱 화면이 아니라 문서 쪽만 찍힌다');
+  // 대화상자가 끝난 뒤 사용자가 화면을 만지면 정리된다
+  await page.waitForTimeout(300);
+  await page.evaluate(() => window.dispatchEvent(new Event('pointerdown')));
+  await page.waitForFunction(() => !document.body.dataset.printing);
+  assert.equal((await printState(page)).children, 0);
+  await finish(page);
+});
+
+test('인쇄 직후의 입력(인쇄 단추를 누른 손가락)은 정리 신호가 아니고, 다음 인쇄·문서 전환 때는 남은 영역이 치워진다', async () => {
+  const page = await openDoc({ early: true });
+  await page.click('#print-btn');   // 이 클릭의 pointerdown은 print() 호출 전이다
+  await page.waitForFunction(() => window.__prints.length === 1, null, { timeout: 10000 });
+  await page.evaluate(() => window.dispatchEvent(new Event('pointerdown')));   // 유예 시간 안의 입력
+  assert.equal((await printState(page)).printing, '1');
+  await page.waitForTimeout(600);
+  // 다른 문서를 열면 남은 인쇄 영역이 치워진다
+  await page.setInputFiles('#file-input', { name: 'b.hwp', mimeType: 'application/octet-stream', buffer: Buffer.from('y') });
+  await page.waitForFunction(() => document.getElementById('file-name').textContent === 'b.hwp');
+  const s = await printState(page);
+  assert.deepEqual([s.printing, s.children, s.pageSheets], [null, 0, 0]);
   await finish(page);
 });
 

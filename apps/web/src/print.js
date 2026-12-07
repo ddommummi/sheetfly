@@ -112,15 +112,37 @@ export async function preparePrint({ sizes, render, root, onProgress, signal = {
   }
 }
 
+/** 남아 있는 인쇄 영역을 치운다(문서를 바꿀 때). */
+export function discardPrint() { lastJob?.cleanup(); }
+
+const GRACE_MS = 500;   // 인쇄를 연 직후의 입력(인쇄 단추를 누른 손가락·키)은 "대화상자가 닫혔다"는 신호로 보지 않는다
+
 /**
- * 인쇄 대화상자를 열고, 닫히면(afterprint) 정리한다.
- * window.print()는 브라우저에 따라 대화상자가 닫힐 때까지 막기도(Chrome) 곧바로 돌아오기도(Firefox·Safari) 하므로
- * 돌아온 시점이 아니라 afterprint를 기준으로 정리한다.
+ * 인쇄 대화상자를 열고, 끝났다고 볼 수 있을 때 정리한다.
+ * 브라우저마다 window.print()와 afterprint의 시점이 다르다:
+ *  - 데스크톱 Chrome: 대화상자가 닫힐 때까지 print()가 막히고, 닫히면 afterprint.
+ *  - 안드로이드 Chrome: print()가 곧바로 돌아오고 afterprint도 곧바로 오지만, 시스템 인쇄 미리보기는 그 **뒤에** 현재 화면(DOM)을 읽어
+ *    쪽을 만든다. 이때 afterprint에서 인쇄 영역을 지우면 평소 화면이 그대로 인쇄된다(사이트 전체가 찍히는 증상).
+ * 그래서 afterprint만으로는 정리하지 않고, afterprint 뒤에 사용자가 화면을 다시 만졌을 때(포인터·키 입력) 정리한다.
+ * 만지지 않아도 다음 인쇄나 문서 전환 때(preparePrint·cleanup 호출) 정리되므로 계속 쌓이지는 않는다.
  */
 export function openPrintDialog(job) {
   return new Promise((resolve) => {
-    const finish = () => { window.removeEventListener('afterprint', finish); job.cleanup(); resolve(); };
-    window.addEventListener('afterprint', finish);
+    const t0 = performance.now();
+    let after = false, touched = false, done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      window.removeEventListener('afterprint', onAfter);
+      for (const t of ['pointerdown', 'keydown']) window.removeEventListener(t, onInput, true);
+      job.cleanup();
+      resolve();
+    };
+    const check = () => { if (after && touched) finish(); };
+    const onAfter = () => { after = true; check(); };
+    const onInput = () => { if (performance.now() - t0 >= GRACE_MS) { touched = true; check(); } };
+    window.addEventListener('afterprint', onAfter);
+    for (const t of ['pointerdown', 'keydown']) window.addEventListener(t, onInput, true);
     try { window.print(); } catch { finish(); }
   });
 }

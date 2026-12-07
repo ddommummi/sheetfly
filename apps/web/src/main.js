@@ -2,7 +2,7 @@ import { S } from './strings.js';
 import { Viewer, MIN_ZOOM, MAX_ZOOM } from './viewer.js';
 import { DocWorker } from './client.js';
 import { precheck, kindOf } from './format.js';
-import { preparePrint, openPrintDialog } from './print.js';
+import { preparePrint, openPrintDialog, discardPrint } from './print.js';
 
 const $ = (id) => document.getElementById(id);
 const meta = (n) => document.querySelector(`meta[name="${n}"]`)?.getAttribute('content') ?? '';
@@ -99,6 +99,7 @@ async function openFile(file, password, fresh = false) {
     closeSearch();
     $('pages').hidden = false;
     $('empty').hidden = true;
+    discardPrint();   // 이전 문서의 인쇄 영역이 남아 있으면 치운다
     viewer.load(res.sizes, (page) => worker.request('render', { page }).then((r) => r.svg));
     old?.terminate();
     docName = file.name;
