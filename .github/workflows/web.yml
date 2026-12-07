@@ -89,6 +89,10 @@ jobs:
         working-directory: apps/web
         run: npm run test:e2e
 
+      - name: 인쇄 E2E (가짜 엔진 Worker: 모든 쪽 준비·Ctrl+P·취소·쪽 크기가 섞인 PDF, CSP 위반 없음)
+        working-directory: apps/web
+        run: npm run test:print
+
       - name: "rhwp 패치 회귀 (tools/rhwp-patches — 빌드에 들어갔는지, 고치기로 한 모양)"
         working-directory: apps/web
         run: npm run test:rhwp-patches

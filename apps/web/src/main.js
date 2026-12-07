@@ -2,6 +2,7 @@ import { S } from './strings.js';
 import { Viewer, MIN_ZOOM, MAX_ZOOM } from './viewer.js';
 import { DocWorker } from './client.js';
 import { precheck, kindOf } from './format.js';
+import { preparePrint, openPrintDialog } from './print.js';
 
 const $ = (id) => document.getElementById(id);
 const meta = (n) => document.querySelector(`meta[name="${n}"]`)?.getAttribute('content') ?? '';
@@ -28,12 +29,12 @@ let loadingTimer = 0;
 const setState = (s) => { body.dataset.state = s; };
 const status = (msg) => { $('status').textContent = msg; };
 
-function showError(code, arg) {
+function showError(code, arg, title = S.errorTitle) {
   const f = S.errors[code] ?? S.errors.unknown;
   $('error-text').textContent = typeof f === 'function' ? f(arg) : f;
-  $('error-title').textContent = S.errorTitle;
+  $('error-title').textContent = title;
   $('error').hidden = false;
-  status(`${S.errorTitle}: ${$('error-text').textContent}`);
+  status(`${title}: ${$('error-text').textContent}`);
 }
 const hideError = () => { $('error').hidden = true; };
 
@@ -292,6 +293,40 @@ $('search-input').addEventListener('keydown', (e) => {
   } else if (e.key === 'Escape') { closeSearch(); stage.focus({ preventScroll: true }); }
 });
 
+// ── 인쇄 ─────────────────────────────────────────────────────────────
+// 뷰어는 보이는 쪽만 그리므로, 인쇄할 때는 모든 쪽을 따로 그려 인쇄 영역에 채운 뒤 브라우저 인쇄 대화상자를 연다 (print.js).
+let printing = null;   // { signal }
+async function printDocument() {
+  if (printing || !docWorker || !viewer.pageCount) return;
+  const signal = { aborted: false };
+  printing = { signal };
+  const gen = viewer.gen;                       // 준비하는 사이에 다른 문서가 열리면 그만둔다
+  const sizes = viewer.sizes.map((s) => ({ ...s }));
+  const render = viewer.renderFn;
+  const text = $('print-progress-text');
+  const show = (done, total) => { text.textContent = S.printPreparing(done, total); };
+  show(0, sizes.length);
+  $('print-progress').hidden = false;
+  try {
+    const job = await preparePrint({
+      sizes, render, root: $('print-root'), signal,
+      onProgress: (d, t) => { if (viewer.gen !== gen) signal.aborted = true; show(d, t); },
+    });
+    if (viewer.gen !== gen) { job.cleanup(); return; }
+    $('print-progress').hidden = true;
+    status(S.printReady(job.count));
+    openPrintDialog(job);   // 닫힘(afterprint)은 기다리지 않는다: 알려 주지 않는 브라우저에서도 단추가 잠기지 않게
+  } catch (err) {
+    if (err?.code === 'cancelled') status(S.printCancelled);
+    else { console.warn('print', err); showError('print_failed', undefined, S.printErrorTitle); }
+  } finally {
+    printing = null;
+    $('print-progress').hidden = true;
+  }
+}
+$('print-btn').addEventListener('click', printDocument);
+$('print-cancel').addEventListener('click', () => { if (printing) printing.signal.aborted = true; });
+
 // ── 열기 입력: 버튼 / 드래그앤드롭 / 키보드 ──────────────────────────
 const fileInput = $('file-input');
 for (const id of ['open-btn', 'open-btn-empty', 'open-other']) $(id).addEventListener('click', () => fileInput.click());
@@ -319,6 +354,7 @@ window.addEventListener('keydown', (e) => {
   const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName ?? '');
   if (mod && e.key.toLowerCase() === 'o') { e.preventDefault(); fileInput.click(); return; }
   if (!viewer.pageCount) return;
+  if (mod && e.key.toLowerCase() === 'p') { e.preventDefault(); printDocument(); return; }
   if (mod && e.key.toLowerCase() === 'f') { e.preventDefault(); openSearch(); return; }
   if (mod && (e.key === '+' || e.key === '=')) { e.preventDefault(); stepZoom(1); return; }
   if (mod && e.key === '-') { e.preventDefault(); stepZoom(-1); return; }
