@@ -1,0 +1,20 @@
+[package]
+name = "hw"
+version = "0.0.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+# 크기 측정: 기본 기능(표준 글꼴·CMap 내장)을 끈 것과 켠 것을 둘 다 잰다(default-features = true로 바꿔 다시 빌드).
+[dependencies]
+hayro = { version = "=0.10.0", default-features = false }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[workspace]
