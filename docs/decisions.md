@@ -370,6 +370,12 @@
 - 남은 것: Word·한컴 호환 미확인(결정 5), 정렬률 97.93%(목표 98%), 브라우저 쪽 그림 갱신 p95 67ms(CI 러너, 예산 50ms, 요청 28), 줄 맨 앞에서 아래 화살표가 표를 건너뛰는 이동(고치지 않음).
 - 다음: 4-3-1 PDF 뷰어(pdf.js, D-060).
 
+### D-062 4-3-1 PDF 뷰어: pdf.js 레거시 빌드, GPL 글꼴은 넣지 않는다 (2026-12-11, 오너 "그럼 pdf.js로 진행해줘")
+- 오너 결정: pdf.js(`pdfjs-dist` 6.5.438, Apache-2.0)를 프로젝트 의존성으로 넣는다(`apps/web/package.json`의 첫 런타임 의존성, 버전 고정).
+- 구현 결정: ① **레거시 빌드**를 쓴다 — 기본 빌드는 `Map.getOrInsertComputed`·`Math.sumPrecise`·`Uint8Array.fromBase64`를 보충 없이 써서 시험 환경(Node 22)과 오래된 브라우저에서 돌지 않는다. 대가는 core-js 보충 코드로 묶음이 약 14KB 커진 것(brotli 438,266B, PDF를 열 때만) ② pdfjs-dist에 든 **LiberationSans(GPL-2.0 + 글꼴 예외)는 배포물에 넣지 않는다**(라이선스 정책 금지 목록 `licensing/deny.toml`) — Helvetica 계열은 기기 글꼴로 그리고, `check-dist`가 파일 이름으로 막는다 ③ QuickJS(PDF 안 자바스크립트)는 넣지 않는다 ④ pdf.js 자체 Worker를 띄우지 않고 우리 Worker 안에서 돌린다.
+- 결과: `docs/phase4/report-pdf.md`. 고지는 `NOTICE`·`THIRD_PARTY_LICENSES` 7절(pdf.js Apache-2.0, core-js MIT, Adobe CMap·Foxit 글꼴·PDFium JBIG2 BSD-3, OpenJPEG BSD-2, qcms MIT, ICC CC0)·`/licenses`.
+- 남은 것: 오너 업무 PDF 로컬 확인(파일을 받은 뒤), 쪽 축소판·책갈피 목차, 4-3-2 주석·폼.
+
 ### D-048 GridCraft 엔진 시험 (2026-10-21, 오너 "GridCraft 시험해 봐")
 - 결과: `docs/phase4/trial-gridcraft.md`, 도구 `tools/engine-trial/gridcraft/`. 필요한 crate만 WASM으로 묶으면 **2.46MB(brotli 614KB), 수식 재계산 포함**, 의존 패키지 58개 모두 허용 라이선스. 공개 코퍼스 xlsx 139개에서 패닉 0, 수식 결과는 시각·난수·외부 데이터를 빼면 엑셀과 일치, 함수 186가지는 LibreOffice와 172/188칸 일치(나머지는 LibreOffice 한계·정의 안 된 경우·한국어 환경 차이), 한국어 견적서·월별 매출·차트 통합 문서는 불일치 0·PDF 시각 동일.
 - 한계: 한국어 요일 서식(`aaa`·`aaaa`)·`[$-412]`·`[DBNum]`·B 함수 미지원, 저장하면 피벗 캐시·메모 작성자·일부 그림이 빠진다, VLOOKUP 정확히 일치가 느려 10만 줄 전체 재계산 20초(한 칸 고친 뒤 증분 재계산은 p50 196ms). 열 때 재계산하지 않으면 문제없다.

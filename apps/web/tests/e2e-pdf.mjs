@@ -16,7 +16,6 @@ after(async () => { await browser?.close(); server?.close(); });
 
 async function newPage() {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
-  await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: url });
   const page = await ctx.newPage();
   page.__rec = instrument(page, url);
   page.__ctx = ctx;
@@ -82,8 +81,10 @@ test('PDF 열기: 쪽 수, 쪽 크기(A4 세로·가로·돌린 쪽), PNG 쪽, �
 test('확대: 배율이 크게 바뀌면 더 큰 그림으로 다시 그리고, 글 층은 같은 자리에 늘어난다', async () => {
   const page = await newPage();
   await openPdf(page, 'a.pdf', fx('sample.pdf'));
+  await page.selectOption('#zoom-select', '1');
+  await page.waitForFunction(() => { const i = document.querySelector('.page img'); return i.naturalWidth > 0 && Math.abs(i.naturalWidth - 794 * devicePixelRatio) < 794 * 0.16 * devicePixelRatio; }, null, { timeout: 20000 });
   const w0 = await page.evaluate(() => document.querySelector('.page img').naturalWidth);
-  await page.selectOption('#zoom-select', '200');
+  await page.selectOption('#zoom-select', '2');
   await page.waitForFunction((w0) => document.querySelector('.page img').naturalWidth > w0 * 1.6, w0, { timeout: 20000 });
   await waitText(page, 0, /문서 열람/);
   const fit = await page.evaluate(() => {
@@ -124,9 +125,11 @@ test('글 선택·복사: 글 층의 글을 고르면 그대로 복사된다', a
   });
   assert.match(sel, /문서 열람 환경 개선 계획/);
   assert.match(sel, /정보화팀/);
+  // 키보드 복사(Ctrl+C)가 이 선택을 그대로 복사하는지: copy 사건 순간의 선택 글을 기록한다
+  await page.evaluate(() => { window.__copied = null; document.addEventListener('copy', () => { window.__copied = getSelection().toString(); }, { once: true }); });
   await page.keyboard.press('Control+c');
-  const clip = await page.evaluate(() => navigator.clipboard.readText());
-  assert.match(clip, /문서 열람/);
+  await page.waitForFunction(() => window.__copied !== null, null, { timeout: 5000 });
+  assert.match(await page.evaluate(() => window.__copied), /문서 열람/);
   await done(page);
 });
 

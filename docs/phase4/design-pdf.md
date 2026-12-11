@@ -68,8 +68,9 @@ PRD 7절 그대로이고 번호만 바뀌었다(D-058).
 | 글 선택·복사 | 쪽 그림 위에 투명한 글 층(pdf.js `TextLayer`와 같은 방식의 `<span>`)을 얹어 브라우저 기본 선택·복사를 쓴다. PDF만 해당. |
 | 인쇄 | 지금 인쇄 흐름(D-056)에 PNG 쪽을 넣는다. 인쇄용 배율은 150dpi부터. |
 | 열기 암호 | `open`이 `password_required`(또는 틀림)을 돌려주면 암호 입력 창 → 다시 `open`. 암호는 Worker 메모리에만 두고 저장하지 않는다. |
-| 안전 | `isEvalSupported: false`, 폼 스크립트 끔, CMap·표준 글꼴·디코더 WASM은 우리 사이트에서만 받는다(CSP 외부 요청 0건). 쪽 그리기 시간 제한(예: 20초)과 취소. |
+| 안전 | `isEvalSupported: false`(4-3-1: pdf.js 6에는 eval이 없어 옵션도 없다), 폼 스크립트 끔, CMap·표준 글꼴·디코더 WASM은 우리 사이트에서만 받는다(CSP 외부 요청 0건). 쪽 그리기 시간 제한(예: 20초)과 취소. |
 | 시험 | 열기 크래시 0(시험 PDF 모음 + 변이), 엔진 시험의 차이 목록을 회귀 후보로, E2E(열기·쪽 넘김·확대·찾기·선택 복사·인쇄·암호), 오너 PDF 로컬 확인. |
 
 - 크기: pdf.js 묶음 약 424KB(brotli)는 PDF를 열 때만 받는다(D-055대로 보고만 한다).
-- 브라우저 지원: pdf.js 6 기본 빌드는 Chrome 128·Firefox 134·Safari 18.2 이상이 필요하다. 지금 시험은 Chromium만 하므로 기본 빌드로 시작하고, 지원 범위는 Windows·모바일 단계에서 다시 본다.
+- **구현에서 달라진 점(4-3-1, D-062, 결과 `docs/phase4/report-pdf.md`)**: ① pdf.js **레거시 빌드**를 쓴다(기본 빌드는 `Map.getOrInsertComputed`·`Math.sumPrecise`·`Uint8Array.fromBase64` 같은 아주 새 기능을 보충 없이 쓴다 — 시험 환경 Node 22에 없고 브라우저도 최신판만 있다. 레거시 빌드는 core-js로 보충해 더 넓은 브라우저에서 돈다, 438KB) ② pdf.js 6은 `eval`을 쓰지 않아 `isEvalSupported` 옵션이 없다 ③ pdfjs-dist의 **LiberationSans(GPL-2.0 + 글꼴 예외)는 넣지 않는다**(라이선스 정책 금지 목록) — Helvetica 계열은 기기 글꼴로 그린다 ④ Worker에는 DOM이 없어 SVG 필터가 필요한 그리기는 건너뛴다 ⑤ 쪽 그림 응답은 MIME 대신 Blob 타입으로 구분한다(PNG Blob ↔ SVG 바이트).
+- 브라우저 지원: pdf.js 6 기본 빌드는 Chrome 128·Firefox 134·Safari 18.2 이상이 필요하다. ~~지금 시험은 Chromium만 하므로 기본 빌드로 시작하고~~ [4-3-1: 기본 빌드가 쓰는 새 기능이 시험 환경(Node 22)과 오래된 브라우저에 없어 레거시 빌드로 바꿨다, D-062.] 지원 범위는 Windows·모바일 단계에서 다시 본다.
