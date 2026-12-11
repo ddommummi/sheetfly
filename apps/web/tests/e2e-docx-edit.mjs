@@ -358,7 +358,9 @@ test('표: Tab은 다음 칸 글을 고르고 Shift+Tab은 앞 칸으로, 고른
   await open(page, 'tab.docx', makeDocx(p('앞') + table([['가나', '다라'], ['마바', '사아']]) + p('뒤')));
   await startEdit(page);
   const c0 = await caret(page);
-  await clickAt(page, 0, X0 + 12, c0.y + c0.h * 2 + 12);   // 첫 칸
+  await clickAt(page, 0, X0 + 12, c0.y + c0.h * 1.5);          // 첫 칸 '가나'(표 첫 줄 가운데. 두 줄+12px 아래는 둘째 줄 칸이다)
+  const c1 = await caret(page);
+  assert.ok(c1.y > c0.y + c0.h * 0.5 && c1.y < c0.y + c0.h * 1.9, `첫 줄 칸에 캐럿: ${JSON.stringify([c0, c1])}`);
   await page.keyboard.press('Tab'); await settle(page);       // 둘째 칸 '다라' 고름
   await page.keyboard.press('Tab'); await settle(page);       // 셋째 칸 '마바'
   await page.keyboard.press('Shift+Tab'); await settle(page); // 다시 둘째 칸
