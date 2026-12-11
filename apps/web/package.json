@@ -12,6 +12,9 @@
     "dev": "node scripts/build.mjs && node scripts/serve.mjs",
     "test:e2e": "node tests/pptx-unit.mjs && node tests/e2e.mjs && node tests/e2e-docx.mjs",
     "test:print": "node tests/e2e-print.mjs",
+    "test:pdf": "node --test tests/pdf-unit.mjs",
+    "test:pdf-e2e": "node tests/e2e-pdf.mjs",
+    "test:pdf-corpus": "node tests/pdf-corpus.mjs",
     "test:rhwp-patches": "node tests/rhwp-patches.mjs",
     "test:corpus": "node tests/corpus.mjs",
     "test:edit": "node tests/e2e-edit.mjs",
@@ -33,5 +36,8 @@
     "esbuild": "0.28.2",
     "playwright-core": "1.64.1",
     "wrangler": "4.151.1"
+  },
+  "dependencies": {
+    "pdfjs-dist": "6.5.438"
   }
 }

@@ -15,6 +15,14 @@ This product includes software from:
   Full license text: licenses/office_oxide-LICENSE-MIT.txt; upstream NOTICE: licenses/office_oxide-NOTICE.txt
   "OfficeOxide" and "office_oxide" are trademarks of Yury Fedoseev; Sheetfly is not affiliated with or endorsed by its author.
 
+- pdf.js — Copyright 2024 Mozilla Foundation — Apache License 2.0
+  https://github.com/mozilla/pdf.js
+  Included as the npm package pdfjs-dist 6.5.438 (legacy build), used unmodified (reads PDF). Bundled with it:
+  core-js (MIT), Adobe CMaps (BSD-3-Clause), Foxit standard fonts from PDFium (BSD-3-Clause), OpenJPEG (BSD-2-Clause),
+  the PDFium JBIG2 decoder (BSD-3-Clause), qcms (MIT) and an ICC profile (CC0 1.0).
+  Full license texts: licenses/pdfjs-*.txt, licenses/core-js-LICENSE-MIT.txt; THIRD_PARTY_LICENSES section 7.
+  The Liberation Sans fonts in pdfjs-dist (GPL-2.0 with font exception) are not redistributed.
+
 - svg2pdf (vendored inside rhwp at third_party/rhwp/vendor/svg2pdf, with rhwp patches) — MIT OR Apache-2.0
   Full license texts: licenses/svg2pdf-LICENSE-MIT.txt, licenses/svg2pdf-LICENSE-APACHE.txt,
   licenses/svg2pdf-NOTICE.txt (verbatim copies of the upstream files)

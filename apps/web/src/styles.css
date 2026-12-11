@@ -90,6 +90,11 @@ body[data-state="empty"] .doc-only, body[data-state="loading"] .doc-only { displ
 .hl-layer { position: absolute; inset: 0; pointer-events: none; mix-blend-mode: multiply; }
 .hl { position: absolute; background: var(--hl); border-radius: 2px; }
 .hl.hl-current { background: var(--hl-current); outline: 2px solid rgba(255, 128, 0, 0.9); }
+/* PDF 글 층(4-3-1): 쪽 px 크기로 놓고 --zoom으로 늘린다. 글은 투명하고 고를 때만 바탕이 보인다 */
+.text-layer { position: absolute; left: 0; top: 0; transform-origin: 0 0; transform: scale(var(--zoom, 1)); line-height: 1; overflow: hidden; forced-color-adjust: none; }
+.text-layer > span { position: absolute; white-space: pre; color: transparent; cursor: text; font-family: sans-serif; }
+.text-layer > br { user-select: text; }
+.text-layer ::selection { background: rgba(0, 110, 255, 0.28); color: transparent; }
 
 /* 빈 화면 */
 .empty { min-height: 100%; display: grid; place-items: center; padding: 24px; }

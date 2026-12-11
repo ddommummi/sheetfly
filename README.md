@@ -6,9 +6,9 @@
 
 ## 상태
 
-**1단계(저장소 구성·측정·감사)와 2단계(웹 뷰어 MVP: HWP/HWPX 읽기)는 완료, 3단계(DOCX·DOC·RTF·XLSX·XLS·PPTX·PPT 열기·쪽 단위 보기, 자체 조판 엔진)는 구현 완료**(정확도·한계는 `docs/phase3/report.md`, RTF·DOC는 `docs/decisions.md` D-035, XLSX·PPTX는 D-038). 모든 형식에서 **인쇄**가 된다(D-056). 아직 공개 배포는 하지 않았다.
+**1단계(저장소 구성·측정·감사)와 2단계(웹 뷰어 MVP: HWP/HWPX 읽기)는 완료, 3단계(DOCX·DOC·RTF·XLSX·XLS·PPTX·PPT 열기·쪽 단위 보기, 자체 조판 엔진)는 구현 완료**(정확도·한계는 `docs/phase3/report.md`, RTF·DOC는 `docs/decisions.md` D-035, XLSX·PPTX는 D-038). 모든 형식에서 **인쇄**가 된다(D-056). **PDF**는 4-3-1에서 열 수 있게 됐다(D-062). 아직 공개 배포는 하지 않았다.
 
-**4단계(편집, 웹)**: 4-1 HWP/HWPX 편집(글·서식·표·그림·도형·수식·쪽 설정·머리글·각주·링크·찾아 바꾸기·새 문서·다른 이름으로 저장 등 rhwp 편집 API 대부분, `docs/phase4/report.md`)을 마쳤고, 4-2 DOCX 편집은 **글 입력·한글 조합·붙여넣기·되돌리기·글자/문단 서식·찾아 바꾸기·머리글·바닥글·각주·미주·빈 표 칸**까지 됐다(`docs/phase4/report-docx.md`, D-053·D-054·D-057). 4-2-6 정리로 CI 전 단계가 통과했다(D-061). 다음은 **4-3 PDF**(뷰어 → 주석·폼 → 페이지 조작 → 콘텐츠 편집, 설계서 `docs/phase4/design-pdf.md`, 엔진 시험 결과 뷰어는 pdf.js — D-060), 그다음 4-4 XLSX·4-5 PPTX 편집 → Windows 앱 → 모바일 순이다(`docs/roadmap.md`, D-040·D-058).
+**4단계(편집, 웹)**: 4-1 HWP/HWPX 편집(글·서식·표·그림·도형·수식·쪽 설정·머리글·각주·링크·찾아 바꾸기·새 문서·다른 이름으로 저장 등 rhwp 편집 API 대부분, `docs/phase4/report.md`)을 마쳤고, 4-2 DOCX 편집은 **글 입력·한글 조합·붙여넣기·되돌리기·글자/문단 서식·찾아 바꾸기·머리글·바닥글·각주·미주·빈 표 칸**까지 됐다(`docs/phase4/report-docx.md`, D-053·D-054·D-057). 4-2-6 정리로 CI 전 단계가 통과했다(D-061). 지금은 **4-3 PDF**(뷰어 → 주석·폼 → 페이지 조작 → 콘텐츠 편집, 설계서 `docs/phase4/design-pdf.md`)를 하고 있고, **4-3-1 PDF 뷰어**(pdf.js: 열기·확대·찾기·글 선택 복사·인쇄·열기 암호, `docs/phase4/report-pdf.md`, D-060·D-062)를 만들었다. 그다음 4-4 XLSX·4-5 PPTX 편집 → Windows 앱 → 모바일 순이다(`docs/roadmap.md`, D-040·D-058).
 
 측정값과 결정은 [`docs/phase1/report.md`](docs/phase1/report.md), [`docs/phase2/report.md`](docs/phase2/report.md), [`docs/decisions.md`](docs/decisions.md)에 있다.
 
@@ -17,6 +17,7 @@
 | 경로 | 내용 |
 |---|---|
 | `third_party/rhwp/` | HWP/HWPX 엔진. 고정 커밋 서브모듈 (아래 Acknowledgements). 서브모듈은 원본 그대로이고 작은 패치는 `tools/rhwp-patches/`에서 빌드 때만 얹는다 |
+| `apps/web/node_modules/pdfjs-dist` | PDF 읽기(pdf.js, npm 의존성 고정 버전, 수정 없음). GPL 글꼴(LiberationSans)은 배포물에 넣지 않는다 |
 | `third_party/office_oxide/` | DOCX·DOC 읽기(IR). 포크(`ddommummi/office_oxide`)의 고정 커밋 서브모듈, 수정 없음 |
 | `crates/fmt-docx/` | office_oxide 어댑터(WASM): IR + 제목 스타일 보완 |
 | `apps/web/` | 웹 뷰어 (바닐라 JS, Worker + WASM). 배포 설정(`wrangler.jsonc`, `public/_headers`) 포함 |

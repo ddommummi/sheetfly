@@ -92,3 +92,23 @@ licensing/build-third-party.sh > THIRD_PARTY_LICENSES
 
 - 첨부된 `docs/phase3/spike/`의 BetterOffice(Apache-2.0) 스파이크 코드는 **참고용**이며 배포물·의존성에 포함되지 않는다. BetterOffice 소스/바이너리는 우리 산출물에 들어가지 않는다(정확도 비교 도구 `tools/docx-compare/`가 로컬에서만 쓴다).
 - 재현: `licensing/build-third-party.sh > THIRD_PARTY_LICENSES`, `cargo deny --locked --manifest-path crates/fmt-docx/Cargo.toml --config licensing/deny.toml check licenses bans sources`.
+
+## 4-3-1: PDF 엔진 감사 (pdf.js, 2026-12-11)
+
+대상: npm `pdfjs-dist` 6.5.438(`apps/web/package.json`의 `dependencies`, 버전 고정, **수정 없음**). 레거시 빌드를 esbuild로 PDF Worker에 묶고(`assets/pdfworker-*.js`), 자료 폴더를 `assets/pdfdata-*/`에 복사한다(`apps/web/scripts/pdf-data.mjs`).
+
+| 들어가는 것 | 라이선스 | 고지 원문 |
+|---|---|---|
+| pdf.js(Worker 묶음) | Apache-2.0 (NOTICE 파일 없음) | `licenses/pdfjs-LICENSE-APACHE.txt` |
+| core-js 3.51(레거시 빌드 안 보충 코드) | MIT | `licenses/core-js-LICENSE-MIT.txt`(번들 안 저작권 줄 + MIT 원문) |
+| Adobe CMap(`cmaps/`) | BSD-3-Clause | `licenses/pdfjs-adobe-cmaps-LICENSE.txt` |
+| Foxit 표준 글꼴(`standard_fonts/Foxit*.pfb`, PDFium) | BSD-3-Clause | `licenses/pdfjs-foxit-fonts-LICENSE.txt` |
+| OpenJPEG(`wasm/openjpeg.wasm`)·pdf.js 감싸개 | BSD-2-Clause | `licenses/pdfjs-openjpeg-LICENSE.txt`, `pdfjs-openjpeg-wrapper-LICENSE.txt` |
+| PDFium JBIG2 디코더(`wasm/jbig2.wasm`) | BSD-3-Clause (감싸개 Apache-2.0) | `licenses/pdfjs-jbig2-pdfium-LICENSE.txt` |
+| qcms(Worker 안)·pdf.js 감싸개 | MIT | `licenses/pdfjs-qcms-LICENSE.txt`, `pdfjs-qcms-wrapper-LICENSE.txt` |
+| ICC 프로필(`iccs/`) | CC0 1.0 | `licenses/pdfjs-icc-CC0.txt` |
+
+- **넣지 않는 것**: `standard_fonts/LiberationSans-*.ttf`(GPL-2.0 + 글꼴 예외 — `licensing/deny.toml` 금지 목록), QuickJS(`wasm/quickjs*`), `jbig2_nowasm_fallback.js`. `npm run check:dist`가 LiberationSans 파일 이름이 dist에 있으면 실패한다(CI 단계 "배포물 라이선스 검사").
+- 선택 의존성 `@napi-rs/canvas`(MIT)는 pdfjs-dist가 Node용으로 설치하며 **배포물에 들어가지 않는다**(Node 단위·크래시 시험에서만 쓴다).
+- 고지: `THIRD_PARTY_LICENSES` 7절(`licensing/third-party-pdfjs.sh`), `NOTICE`, `/licenses` 화면.
+

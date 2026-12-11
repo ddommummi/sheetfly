@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # THIRD_PARTY_LICENSES를 조립한다: 수동 서문(rhwp 본체·vendor, 원문 그대로) + cargo-about 생성분.
 # 사용: licensing/build-third-party.sh <rhwp 기준 Cargo.toml 경로> > THIRD_PARTY_LICENSES
-# 구성: 1~4 = rhwp(HWP 엔진) / 5~6 = office_oxide와 그 의존성(DOCX 엔진, crates/fmt-docx 그래프)
+# 구성: 1~4 = rhwp(HWP 엔진) / 5~6 = office_oxide와 그 의존성(DOCX 엔진, crates/fmt-docx 그래프) / 7 = pdf.js(PDF 엔진, licensing/third-party-pdfjs.sh)
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 manifest="${1:-$root/third_party/rhwp/Cargo.toml}"
@@ -68,3 +68,4 @@ $bar
 HDR
 RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-1.93.1}" cargo about generate --locked --manifest-path "$root/crates/fmt-docx/Cargo.toml" -c "$root/licensing/about.toml" "$root/licensing/about.hbs" \
   | sed 's#from the dependency graph of third_party/rhwp (default features)#from the dependency graph of crates/fmt-docx (which depends on third_party/office_oxide)#'
+bash "$root/licensing/third-party-pdfjs.sh"

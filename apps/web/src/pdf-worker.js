@@ -1,0 +1,238 @@
+// PDF 엔진 Worker(4-3-1, D-060): pdf.js로 문서를 열고, 쪽을 PNG로 그리고, 글 위치를 돌려준다.
+// 메시지 계약은 worker.js(HWP)·docx-worker.js와 같다: init / warmup / open / render / search / cancelSearch / close.
+// 더한 것: render가 SVG 대신 PNG Blob을 주고(png), text가 글 선택 층을 위한 글 조각을 준다.
+//
+// pdf.js는 이 Worker 안에서 바로 돌린다. pdf.worker를 먼저 불러 두면 pdf.js가 자기 Worker를 또 띄우지 않고
+// 같은 스레드에서 파싱한다("fake worker"). 화면 쪽 그리기도 OffscreenCanvas로 여기서 한다.
+// 기본 빌드가 아니라 legacy 빌드를 쓴다: 기본 빌드는 아직 일부 브라우저에만 있는 기능(Map.getOrInsertComputed 등)을 그대로 쓴다.
+import 'pdfjs-dist/legacy/build/pdf.worker.mjs';
+import { getDocument, PasswordResponses } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { textItems, findInItems } from './pdf/text.js';
+
+const PX = 96 / 72;              // PDF 단위(pt) → 쪽 px(96dpi). 다른 형식과 같은 단위로 쪽 크기를 준다
+const MAX_PIXELS = 16_777_216;   // 쪽 그림 한 장의 최대 화소 수(4096²). 이보다 크면 배율을 낮춘다
+const RENDER_TIMEOUT_MS = 20_000;
+const MAX_HITS = 5000;
+
+let base = '';        // CMap·표준 글꼴·디코더 WASM이 있는 우리 사이트 폴더(끝에 /)
+let task = null;      // pdf.js 열기 작업(문서를 닫을 때 destroy)
+let doc = null;
+let sizes = null;     // Float32Array [w0, h0, w1, h1, …] (쪽 px)
+const texts = new Map();   // 쪽 → 글 조각
+let searchToken = 0;
+
+// pdf.js가 화면 밖 캔버스를 만들 때 쓰는 공장. 기본(DOM) 공장은 Worker에 없는 document를 쓴다.
+class OffscreenFactory {
+  constructor() { /* enableHWA 등은 쓰지 않는다 */ }
+  create(width, height) {
+    if (width <= 0 || height <= 0) throw new Error('Invalid canvas size');
+    const canvas = new OffscreenCanvas(width, height);
+    return { canvas, context: canvas.getContext('2d', { willReadFrequently: true }) };
+  }
+  reset(entry, width, height) {
+    if (!entry.canvas) throw new Error('Canvas is not specified');
+    if (width <= 0 || height <= 0) throw new Error('Invalid canvas size');
+    entry.canvas.width = width; entry.canvas.height = height;
+  }
+  destroy(entry) {
+    if (!entry.canvas) throw new Error('Canvas is not specified');
+    try { entry.canvas.width = entry.canvas.height = 0; } catch { /* 이미 놓인 캔버스 */ }
+    entry.canvas = null; entry.context = null;
+  }
+  getNoAlphaContext(canvas) { return canvas.getContext('2d', { alpha: false, willReadFrequently: true }); }
+}
+
+// SVG 필터(전달 함수·광도 마스크 등)는 DOM이 있어야 만든다. Worker에서는 "필터 없음"으로 그린다(드문 효과만 달라진다).
+class NoFilterFactory {
+  constructor() {}
+  addFilter() { return 'none'; }
+  addHCMFilter() { return 'none'; }
+  addAlphaFilter() { return 'none'; }
+  addLuminosityFilter() { return 'none'; }
+  addKnockoutFilter() { return 'none'; }
+  addHighlightHCMFilter() { return 'none'; }
+  addSelectionHCMFilter() { return 'none'; }
+  addSelectionFilter() { return 'none'; }
+  createSelectionStyle() { return null; }
+  destroy() {}
+}
+
+function classify(e) {
+  const message = String(e && e.message ? e.message : e);
+  if (e && e.name === 'PasswordException') {
+    return { code: e.code === PasswordResponses.INCORRECT_PASSWORD ? 'wrong_password' : 'password_required', message };
+  }
+  if (e instanceof WebAssembly.RuntimeError || /out of memory|call stack|memory access/i.test(message)) {
+    return { code: 'worker_crashed', message, fatal: true };
+  }
+  return { code: 'corrupt', message };
+}
+
+async function closeDocument() {
+  searchToken++;
+  texts.clear();
+  sizes = null;
+  const t = task;
+  task = null; doc = null;
+  if (t) { try { await t.destroy(); } catch { /* 이미 닫힘 */ } }
+}
+
+async function openDocument({ buffer, password }) {
+  await closeDocument();
+  const fonts = self.fonts;   // Worker의 FontFaceSet(있으면 문서 글꼴을 브라우저 글꼴로 올려 그린다)
+  const t = getDocument({
+    data: new Uint8Array(buffer),
+    password: password || undefined,
+    cMapUrl: `${base}cmaps/`, cMapPacked: true,
+    standardFontDataUrl: `${base}standard_fonts/`,
+    wasmUrl: `${base}wasm/`,
+    iccUrl: `${base}iccs/`,
+    useWorkerFetch: true,                 // 위 자료는 pdf.js가 이 Worker에서 바로 받는다(우리 사이트만, CSP connect-src 'self')
+    enableXfa: false,                     // XFA 양식은 그리지 않는다(정적 내용만)
+    disableWorkerRendering: true,         // pdf.js가 그리기용 Worker를 또 띄우지 않게
+    ownerDocument: fonts ? { fonts } : undefined,
+    disableFontFace: !fonts,              // FontFaceSet이 없으면 글자를 윤곽선으로 그린다
+    useSystemFonts: !!fonts,
+    CanvasFactory: OffscreenFactory,
+    FilterFactory: NoFilterFactory,
+    isOffscreenCanvasSupported: true,
+    stopAtErrors: false,                  // 손상된 부분은 건너뛰고 나머지를 그린다
+    verbosity: 0,
+  });
+  task = t;
+  let d;
+  try { d = await t.promise; } catch (e) { if (task === t) task = null; try { await t.destroy(); } catch { /* ignore */ } throw classify(e); }
+  if (task !== t) throw { code: 'cancelled', message: 'superseded' };
+  const n = d.numPages;
+  if (!n) { await closeDocument(); throw { code: 'no_pages', message: 'no pages' }; }
+  const s = new Float32Array(n * 2);
+  // 쪽 크기는 쪽 사전만 읽으면 된다(그리지 않는다). 한꺼번에 묻되 한 쪽이 깨져도 문서는 연다
+  const CHUNK = 64;
+  let fallback = null;
+  for (let i = 0; i < n; i += CHUNK) {
+    const part = await Promise.all(Array.from({ length: Math.min(CHUNK, n - i) }, (_, k) => d.getPage(i + k + 1).then(
+      (p) => { const v = p.getViewport({ scale: PX }); return [v.width, v.height]; },
+      () => null,
+    )));
+    part.forEach((wh, k) => {
+      if (wh) { fallback ??= wh; s[(i + k) * 2] = wh[0]; s[(i + k) * 2 + 1] = wh[1]; }
+    });
+  }
+  if (!fallback) { await closeDocument(); throw { code: 'corrupt', message: 'no readable page' }; }
+  for (let i = 0; i < n; i++) if (!s[i * 2]) { s[i * 2] = fallback[0]; s[i * 2 + 1] = fallback[1]; }
+  doc = d; sizes = s;
+  return { pageCount: n, sizes: s.slice(), meta: { encrypted: !!password } };
+}
+
+// 우리가 던진 오류({ code: 'render_failed', … } 같은 평범한 객체)인지. 캔버스·DOM 예외(DOMException)도 code(숫자)가 있어
+// 그대로 넘기면 약속하지 않은 오류 코드가 된다(공개 시험 PDF type3_glyph_error.pdf: 음수 반지름 createRadialGradient).
+const isOurs = (e) => !!e && typeof e.code === 'string' && !(e instanceof Error);
+
+const withTimeout = (p, ms, onTimeout) => new Promise((resolve, reject) => {
+  const t = setTimeout(() => { onTimeout?.(); reject({ code: 'render_failed', message: 'render timeout' }); }, ms);
+  p.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
+});
+
+/** 쪽 하나를 그린다. scale: 쪽 px에 대한 배율(화면 배율 × 기기 화소비, 인쇄는 150/96). */
+async function renderPage({ page, scale }) {
+  if (!doc) throw { code: 'render_failed', message: 'no document' };
+  const d = doc;
+  const p = await d.getPage(page + 1).catch((e) => { throw { code: 'render_failed', message: String(e?.message || e) }; });
+  let k = Number.isFinite(scale) && scale > 0 ? scale : 1;
+  const v0 = p.getViewport({ scale: PX });
+  const area = v0.width * v0.height * k * k;
+  if (area > MAX_PIXELS) k *= Math.sqrt(MAX_PIXELS / area);
+  const vp = p.getViewport({ scale: PX * k });
+  const w = Math.max(1, Math.ceil(vp.width)), h = Math.max(1, Math.ceil(vp.height));
+  const canvas = new OffscreenCanvas(w, h);
+  const ctx = canvas.getContext('2d', { alpha: false });
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, w, h);
+  const job = p.render({ canvasContext: ctx, canvas, viewport: vp, intent: 'display' });   // 주석 모양(도장·밑줄 등)도 그린다. 양식 입력·스크립트는 없다
+  try {
+    await withTimeout(job.promise, RENDER_TIMEOUT_MS, () => job.cancel());
+  } catch (e) {
+    if (isOurs(e)) throw e;
+    if (e?.name === 'RenderingCancelledException') throw { code: 'cancelled', message: 'cancelled' };
+    throw { code: 'render_failed', message: String(e?.message || e) };
+  }
+  if (d !== doc) throw { code: 'cancelled', message: 'document closed' };
+  const png = await canvas.convertToBlob({ type: 'image/png' });
+  canvas.width = canvas.height = 0;
+  p.cleanup();
+  return { png, scale: k };
+}
+
+async function pageText(i) {
+  const hit = texts.get(i);
+  if (hit) return hit;
+  const p = await doc.getPage(i + 1);
+  const vp = p.getViewport({ scale: PX });
+  const tc = await p.getTextContent();
+  const items = textItems(tc, vp);
+  texts.set(i, items);
+  return items;
+}
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+async function search({ id, query, caseSensitive }) {
+  const token = ++searchToken;
+  if (!doc) throw { code: 'render_failed', message: 'no document' };
+  const total = doc.numPages;
+  if (!String(query || '')) return { done: true, total: 0, hits: 0, truncated: false };
+  let found = 0, batch = [], lastPost = performance.now();
+  for (let p = 0; p < total; p++) {
+    if (token !== searchToken) return { cancelled: true };
+    let items = [];
+    try { items = await pageText(p); } catch { /* 글을 못 읽는 쪽은 건너뛴다 */ }
+    if (token !== searchToken) return { cancelled: true };
+    const hits = findInItems(items, query, caseSensitive, MAX_HITS - found);
+    for (const h of hits) batch.push({ page: p, rects: h.rects });
+    found += hits.length;
+    const now = performance.now();
+    if (now - lastPost > 60 || p === total - 1) {
+      self.postMessage({ type: 'progress', id, hits: batch, scanned: p + 1, total });
+      batch = []; lastPost = now;
+    }
+    if (found >= MAX_HITS) {
+      if (batch.length) self.postMessage({ type: 'progress', id, hits: batch, scanned: p + 1, total });
+      return { done: true, total, hits: found, truncated: true };
+    }
+    if (p % 8 === 7) await tick();
+  }
+  if (batch.length) self.postMessage({ type: 'progress', id, hits: batch, scanned: total, total });
+  return { done: true, total, hits: found, truncated: false };
+}
+
+// ── 메시지 처리 ───────────────────────────────────────────────────────
+self.onmessage = async (e) => {
+  const m = e.data;
+  if (m.type === 'cancelSearch') { searchToken++; return; }
+  const reply = (extra, transfer = []) => self.postMessage({ id: m.id, ok: true, ...extra }, transfer);
+  const fail = (err) => self.postMessage({
+    id: m.id, ok: false,
+    error: { code: err.code || 'unknown', message: String(err.message || err), fatal: !!err.fatal },
+  });
+  try {
+    if (m.type === 'init') {
+      // wasmUrl: PDF는 엔진 WASM 하나가 아니라 자료 폴더(CMap·표준 글꼴·디코더 WASM·ICC)를 받는다
+      base = new URL(m.wasmUrl || './', self.location.href).href;
+      if (!base.endsWith('/')) base += '/';
+      return reply({});
+    }
+    if (m.type === 'warmup') return reply({ ms: 0 });
+    if (m.type === 'open') { const r = await openDocument(m); return reply(r, [r.sizes.buffer]); }
+    if (m.type === 'render') return reply(await renderPage(m));
+    if (m.type === 'text') {
+      if (!doc) throw { code: 'render_failed', message: 'no document' };
+      return reply({ items: await pageText(m.page) });
+    }
+    if (m.type === 'search') return reply(await search(m));
+    if (m.type === 'editInit') throw { code: 'edit_unsupported', message: 'PDF is read-only' };
+    if (m.type === 'close') { await closeDocument(); return reply({}); }
+    fail({ code: 'unknown', message: `unknown message ${m.type}` });
+  } catch (err) {
+    fail(isOurs(err) ? err : classify(err));
+  }
+};

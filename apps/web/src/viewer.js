@@ -1,6 +1,8 @@
 // 쪽 목록 뷰: 가상화(보이는 쪽만 렌더), 확대/축소, 쪽 이동, 검색 강조.
 // 쪽은 엔진이 만든 SVG를 <img>(blob URL)로 보여 준다. <img> 안의 SVG는 스크립트와 외부 로딩이
 // 실행되지 않으므로, 문서에서 나온 SVG를 DOM에 직접 넣는 것보다 안전하다.
+// PDF(4-3-1)는 엔진이 PNG를 준다(raster). 그림은 배율에 묶이므로 확대하면 그 배율로 다시 그리고,
+// 그림 위에 투명한 글 층을 얹어 글을 고르고 복사할 수 있게 한다.
 const GAP = 12;
 const PAD = 16;
 export const MIN_ZOOM = 0.25;
@@ -8,6 +10,7 @@ export const MAX_ZOOM = 4;
 const KEEP_RENDERED = 14;
 const MAX_INFLIGHT = 2;
 const STALE_HOLD_MS = 350;   // 편집 직후 이 시간 동안은 글자를 치는 쪽만 다시 그린다
+const RASTER_SLACK = 0.15;   // PNG 쪽: 그린 배율과 지금 배율이 이만큼 넘게 다르면 다시 그린다
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
@@ -27,6 +30,10 @@ export class Viewer extends EventTarget {
     this.current = 0;
     this.gen = 0;
     this.renderFn = null;
+    this.raster = false;       // 쪽 그림이 화소(PNG)인가: 배율을 바꾸면 다시 그린다
+    this.textFn = null;        // 글 층에 쓸 글 조각을 주는 함수(PDF)
+    this.scaleOf = new Map();  // page -> 그린 배율(raster)
+    this.textLayers = new Map(); // page -> 글 층 요소
     this.rendered = new Map(); // page -> blob url
     this.inflight = new Set();
     this.stale = new Set();   // 편집으로 내용이 바뀌어 다시 그려야 하는(이미 그려진) 쪽
@@ -60,10 +67,17 @@ export class Viewer extends EventTarget {
 
   get pageCount() { return this.sizes.length; }
 
-  load(sizes, renderFn) {
+  /**
+   * @param {Float32Array|number[]} sizes [w0, h0, w1, h1, …] (쪽 px)
+   * @param {(page:number, scale:number) => Promise<ArrayBuffer|Blob>} renderFn ArrayBuffer는 SVG, Blob은 그 MIME 그대로
+   * @param {{ raster?: boolean, textFn?: (page:number) => Promise<any[]> }} [opts]
+   */
+  load(sizes, renderFn, opts = {}) {
     this.clear();
     this.gen++;
     this.renderFn = renderFn;
+    this.raster = !!opts.raster;
+    this.textFn = opts.textFn ?? null;
     const n = sizes.length / 2;
     for (let i = 0; i < n; i++) this.sizes.push({ w: sizes[i * 2], h: sizes[i * 2 + 1] });
     const frag = document.createDocumentFragment();
@@ -71,7 +85,7 @@ export class Viewer extends EventTarget {
       const el = document.createElement('div');
       el.className = 'page';
       el.dataset.index = String(i);
-      el.setAttribute('role', 'img');
+      el.setAttribute('role', this.textFn ? 'group' : 'img');   // 글 층이 있는 쪽은 그 글을 보조 기술이 읽게 한다
       el.setAttribute('aria-label', `${i + 1}쪽`);
       const img = document.createElement('img');
       img.alt = '';
@@ -97,6 +111,10 @@ export class Viewer extends EventTarget {
     this.io.disconnect();
     for (const url of this.rendered.values()) URL.revokeObjectURL(url);
     this.rendered.clear();
+    this.scaleOf.clear();
+    this.textLayers.clear();
+    this.raster = false;
+    this.textFn = null;
     this.inflight.clear();
     this.stale.clear();
     this.visible.clear();
@@ -122,6 +140,7 @@ export class Viewer extends EventTarget {
       this.tops.push(y);
       y += h + GAP;
     }
+    this.pagesEl.style.setProperty('--zoom', String(this.zoom));   // 글 층은 쪽 px 크기로 만들고 이 배율로 늘린다
   }
 
   /** 기준 쪽의 상대 위치를 유지하며 배율을 바꾼다. */
@@ -189,6 +208,16 @@ export class Viewer extends EventTarget {
     queueMicrotask(() => { this.pumpQueued = false; this.#pump(); });
   }
 
+  /** 그림을 그릴 배율: 쪽 px × 화면 배율 × 기기 화소비. */
+  get renderScale() { return this.zoom * (globalThis.devicePixelRatio || 1); }
+
+  /** PNG 쪽이 지금 배율에서 흐리거나 쓸데없이 큰가. */
+  #blurry(i) {
+    if (!this.raster) return false;
+    const k = this.scaleOf.get(i);
+    return !k || Math.abs(k / this.renderScale - 1) > RASTER_SLACK;
+  }
+
   #pump() {
     if (!this.renderFn) return;
     const want = new Set(this.visible);
@@ -196,7 +225,7 @@ export class Viewer extends EventTarget {
     const now = performance.now();
     const held = this.holdUntil > now;
     if (held) { clearTimeout(this.holdTimer); this.holdTimer = setTimeout(() => this.#queuePump(), this.holdUntil - now + 5); }
-    const order = [...want].filter((i) => (!this.rendered.has(i) || this.stale.has(i)) && !this.inflight.has(i) && !(held && this.rendered.has(i) && !this.hot?.has(i)))
+    const order = [...want].filter((i) => (!this.rendered.has(i) || this.stale.has(i) || this.#blurry(i)) && !this.inflight.has(i) && !(held && this.rendered.has(i) && !this.hot?.has(i)))
       .sort((a, b) => Math.abs(a - this.current) - Math.abs(b - this.current));
     for (const i of order) {
       if (this.inflight.size >= MAX_INFLIGHT) break;
@@ -210,11 +239,14 @@ export class Viewer extends EventTarget {
     this.inflight.add(i);
     try {
       const ver = this.ver;
-      const buf = await this.renderFn(i);
+      const scale = this.renderScale;
+      const buf = await this.renderFn(i, scale);
       if (gen !== this.gen) return;
-      const url = URL.createObjectURL(new Blob([buf], { type: 'image/svg+xml' }));
+      const url = URL.createObjectURL(buf instanceof Blob ? buf : new Blob([buf], { type: 'image/svg+xml' }));
       const old = this.rendered.get(i);
       this.rendered.set(i, url);
+      this.scaleOf.set(i, scale);
+      if (this.textFn && !this.textLayers.has(i)) this.#buildText(i, gen);
       if (ver === this.ver) this.stale.delete(i);       // 그리는 사이에 또 편집됐으면 stale로 남겨 다시 그린다
       delete el.dataset.error;
       el.firstElementChild.src = url;
@@ -242,7 +274,50 @@ export class Viewer extends EventTarget {
       URL.revokeObjectURL(this.rendered.get(i));
       this.rendered.delete(i);
       this.stale.delete(i);
+      this.scaleOf.delete(i);
+      this.textLayers.get(i)?.remove();
+      this.textLayers.delete(i);
     }
+  }
+
+  // ── 글 층(PDF) ───────────────────────────────────────────────────
+  // 글 조각마다 투명한 <span>을 쪽 px 좌표에 놓아 브라우저 기본 선택·복사를 쓴다(pdf.js TextLayer와 같은 방식).
+  // 층은 쪽 px 크기로 만들고 CSS 변수 --zoom으로 늘리므로 확대해도 다시 만들지 않는다.
+  async #buildText(i, gen) {
+    const layer = document.createElement('div');
+    layer.className = 'text-layer';
+    this.textLayers.set(i, layer);   // 같은 쪽을 두 번 만들지 않게 먼저 자리를 잡는다
+    let items;
+    try { items = await this.textFn(i); } catch { items = null; }
+    if (gen !== this.gen || this.textLayers.get(i) !== layer) return;
+    if (!items?.length) return;
+    const size = this.sizes[i];
+    layer.style.width = `${size.w}px`;
+    layer.style.height = `${size.h}px`;
+    const ctx = (Viewer.measureCtx ??= document.createElement('canvas').getContext('2d'));
+    const frag = document.createDocumentFragment();
+    let lastFont = '';
+    for (const it of items) {
+      if (it.s) {
+        const span = document.createElement('span');
+        span.textContent = it.s;
+        const fs = Math.max(1, it.h);
+        const font = `${fs}px sans-serif`;
+        if (font !== lastFont) { ctx.font = font; lastFont = font; }
+        const natural = ctx.measureText(it.s).width;
+        const sx = natural > 0 && it.w > 0 ? it.w / natural : 1;
+        span.style.left = `${it.x}px`;
+        span.style.top = `${it.y - it.asc * fs}px`;
+        span.style.fontSize = `${fs}px`;
+        span.style.transformOrigin = `0 ${it.asc * fs}px`;
+        const rot = Math.abs(it.a) > 0.001 ? `rotate(${it.a}rad) ` : '';
+        span.style.transform = `${rot}scaleX(${sx})`;
+        frag.append(span);
+      }
+      if (it.eol) frag.append(document.createElement('br'));
+    }
+    layer.append(frag);
+    this.pageEls[i]?.append(layer);
   }
 
   // ── 편집 지원 ─────────────────────────────────────────────────────

@@ -29,4 +29,10 @@ const docxEdit = spawnSync(process.execPath, [
   join(web, '../../tools/measure/check-budget.mjs'), join(web, '../../tools/measure/budgets-docxedit.json'),
   `editor=${file('editor')}`, `docxedit=${file('docxedit')}`,
 ], { stdio: 'inherit' });
-process.exit((r.status ?? 1) || (docx.status ?? 1) || (edit.status ?? 1) || (docxEdit.status ?? 1));
+// PDF(지연 로딩, 4-3-1): pdf.js Worker 묶음과 이미지 디코더 WASM. CMap·표준 글꼴은 필요한 파일만 받으므로 따로 세지 않는다.
+const pdfData = join(dist, assets.pdfdata);
+const pdf = spawnSync(process.execPath, [
+  join(web, '../../tools/measure/check-budget.mjs'), join(web, '../../tools/measure/budgets-pdf.json'),
+  `pdfworker=${file('pdfworker')}`, `openjpeg=${join(pdfData, 'wasm/openjpeg.wasm')}`, `jbig2=${join(pdfData, 'wasm/jbig2.wasm')}`,
+], { stdio: 'inherit' });
+process.exit((r.status ?? 1) || (docx.status ?? 1) || (edit.status ?? 1) || (docxEdit.status ?? 1) || (pdf.status ?? 1));

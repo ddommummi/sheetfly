@@ -1,8 +1,10 @@
 // 웹 앱 빌드: esbuild로 번들(해시 파일명) → dist/ 구성.
 //   dist/index.html, licenses.html, 404.html, favicon.svg, _headers
 //   dist/assets/{main,worker,theme}-<hash>.js, styles-<hash>.css, rhwp_bg-<hash>.wasm
+//   dist/assets/pdfworker-<hash>.js, dist/assets/pdfdata-<hash>/{cmaps,standard_fonts,wasm,iccs}/  ← PDF(4-3-1, 지연 로딩)
 //   dist/{LICENSE,NOTICE,THIRD_PARTY_LICENSES}.txt  ← 최소화로 소스 주석이 사라지므로 별도 파일로 제공 (PRD 8.3)
 import { build } from 'esbuild';
+import { pdfDataFiles, pdfjsDir } from './pdf-data.mjs';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -31,6 +33,7 @@ const result = await build({
     editor: join(web, 'src/editor.js'),        // 편집(지연 로딩): 첫 화면 예산에 들어가지 않는다
     hwpedit: join(web, 'src/hwp-edit.js'),
     docxedit: join(web, 'src/docx-edit.js'),   // DOCX 편집(지연 로딩): 편집을 시작할 때만 받는다
+    pdfworker: join(web, 'src/pdf-worker.js'), // PDF 엔진(pdf.js, 지연 로딩): PDF를 열 때만 받는다
     theme: join(web, 'src/theme.js'),
     styles: join(web, 'src/styles.css'),
   },
@@ -65,6 +68,18 @@ const docxName = `docx-${createHash('sha256').update(docxBytes).digest('hex').sl
 writeFileSync(join(dist, 'assets', docxName), docxBytes);
 out.docxwasm = `/assets/${docxName}`;
 
+// PDF 자료(pdf.js가 필요할 때만 받는다). 무엇을 넣고 빼는지는 scripts/pdf-data.mjs.
+// 폴더 이름에 내용 해시를 붙여 장기 캐시(/assets/*)를 그대로 쓴다. 업스트림 이름은 파일명에 쓰지 않는다(PRD 8.8).
+const pdfFiles = pdfDataFiles();
+const pdfHash = createHash('sha256');
+for (const [dir, f] of pdfFiles) pdfHash.update(`${dir}/${f}\0`).update(readFileSync(join(pdfjsDir, dir, f)));
+const pdfDataName = `pdfdata-${pdfHash.digest('hex').slice(0, 10)}`;
+for (const [dir, f] of pdfFiles) {
+  mkdirSync(join(dist, 'assets', pdfDataName, dir), { recursive: true });
+  cpSync(join(pdfjsDir, dir, f), join(dist, 'assets', pdfDataName, dir, f));
+}
+out.pdfdata = `/assets/${pdfDataName}/`;
+
 let buildInfo = '';
 try {
   const bi = JSON.parse(readFileSync(join(wasmDir, 'BUILD_INFO.json'), 'utf8'));
@@ -74,7 +89,7 @@ try {
 const fill = (s) => s
   .replaceAll('%MAIN%', out.main).replaceAll('%WORKER%', out.worker).replaceAll('%THEME%', out.theme)
   .replaceAll('%CSS%', out.styles).replaceAll('%WASM%', out.wasm)
-  .replaceAll('%EDITOR%', out.editor).replaceAll('%HWP_EDIT%', out.hwpedit).replaceAll('%DOCX_EDIT%', out.docxedit).replaceAll('%DOCX_WORKER%', out.docxworker).replaceAll('%DOCX_WASM%', out.docxwasm).replaceAll('%BUILD_INFO%', buildInfo);
+  .replaceAll('%EDITOR%', out.editor).replaceAll('%HWP_EDIT%', out.hwpedit).replaceAll('%DOCX_EDIT%', out.docxedit).replaceAll('%DOCX_WORKER%', out.docxworker).replaceAll('%DOCX_WASM%', out.docxwasm).replaceAll('%PDF_WORKER%', out.pdfworker).replaceAll('%PDF_DATA%', out.pdfdata).replaceAll('%BUILD_INFO%', buildInfo);
 for (const f of ['index.html', 'licenses.html', '404.html']) {
   writeFileSync(join(dist, f), fill(readFileSync(join(web, f), 'utf8')));
 }
@@ -86,7 +101,8 @@ for (const f of ['LICENSE', 'NOTICE', 'THIRD_PARTY_LICENSES']) {
 // 크기 요약
 const size = (p) => statSync(p).size;
 const lines = [];
-for (const [k, v] of Object.entries(out)) lines.push(`${k.padEnd(7)} ${String(size(join(dist, v))).padStart(10)}  ${v}`);
+const dirSize = (d) => readdirSync(d, { withFileTypes: true }).reduce((n, e) => n + (e.isDirectory() ? dirSize(join(d, e.name)) : statSync(join(d, e.name)).size), 0);
+for (const [k, v] of Object.entries(out)) lines.push(`${k.padEnd(7)} ${String(v.endsWith('/') ? dirSize(join(dist, v)) : size(join(dist, v))).padStart(10)}  ${v}`);
 console.log(lines.join('\n'));
 writeFileSync(join(dist, 'BUILD_ASSETS.json'), JSON.stringify(out, null, 2));
 console.log('dist 준비 완료');

@@ -1,10 +1,12 @@
 // 문서 인쇄: 뷰어는 보이는 쪽만 그리므로(가상화), 인쇄할 때는 모든 쪽을 따로 그려 인쇄 전용 영역(#print-root)에 채운 뒤
 // 브라우저 인쇄 대화상자(window.print)를 연다. 화면용 UI는 @media print에서 숨긴다(styles.css).
 //  - 쪽은 화면과 같은 엔진 SVG를 <img>(blob URL)로 쓴다 → 화면에 보이는 모양 그대로, 글자는 벡터로 인쇄된다.
+//    PDF(4-3-1)는 엔진이 PNG를 준다: 인쇄용으로 150dpi(PRINT_SCALE)에서 다시 그린다.
 //  - 쪽 크기는 문서의 쪽 크기(96dpi px) 그대로 @page로 지정한다(여백 0 → 브라우저 머리글·바닥글도 사라진다). 쪽 크기가 섞인 문서는 이름 붙은 @page를 쓴다.
 //  - CSP(style-src 'self')가 인라인 <style>을 막으므로 @page 규칙은 CSSOM(constructable stylesheet)으로 넣는다.
 const clamp2 = (v) => Math.round(v * 100) / 100;
-const TRIM = 0.5; // 쪽 상자를 @page보다 아주 조금 작게 해, 부동소수 반올림 때문에 빈 쪽이 하나 더 나오는 것을 막는다
+const TRIM = 0.5;
+export const PRINT_SCALE = 150 / 96;   // 화소 쪽(PDF)의 인쇄 배율: 쪽 px(96dpi) → 150dpi // 쪽 상자를 @page보다 아주 조금 작게 해, 부동소수 반올림 때문에 빈 쪽이 하나 더 나오는 것을 막는다
 
 /** 쪽 크기(px) 목록 → 같은 크기끼리 묶은 이름 붙은 @page 규칙. */
 export function pageRules(sizes) {
@@ -43,7 +45,7 @@ function installRules(rules) {
 let lastJob = null;   // afterprint를 주지 않는 브라우저를 위해, 정리하지 못한 이전 작업은 다음 준비 때 치운다
 /**
  * 인쇄 준비: 모든 쪽을 그려 인쇄 영역을 채운다.
- * @param {{ sizes:{w:number,h:number}[], render:(page:number)=>Promise<ArrayBuffer>, root:HTMLElement,
+ * @param {{ sizes:{w:number,h:number}[], render:(page:number, scale:number)=>Promise<ArrayBuffer|Blob>, root:HTMLElement,
  *           onProgress?:(done:number,total:number)=>void, signal?:{aborted:boolean}, concurrency?:number }} o
  * @returns {Promise<{ cleanup():void, count:number }>} 취소되면 reject({code:'cancelled'})
  */
@@ -60,9 +62,9 @@ export async function preparePrint({ sizes, render, root, onProgress, signal = {
       while (!signal.aborted) {
         const i = next++;
         if (i >= n) return;
-        const buf = await render(i);
+        const buf = await render(i, PRINT_SCALE);   // SVG 엔진은 배율을 쓰지 않는다
         if (signal.aborted) return;
-        urls[i] = URL.createObjectURL(new Blob([buf], { type: 'image/svg+xml' }));
+        urls[i] = URL.createObjectURL(buf instanceof Blob ? buf : new Blob([buf], { type: 'image/svg+xml' }));
         onProgress?.(++done, n);
       }
     }));

@@ -1,0 +1,3 @@
+{
+  "_note": "용량 상한(예산)은 두지 않는다(D-055). 이 파일은 PDF 엔진(4-3-1, 지연 로딩: PDF를 열 때만 받는다)의 크기 보고(npm run budget)만 위해 둔다. pdfworker = pdf.js(레거시 빌드)를 담은 Worker 묶음, openjpeg·jbig2 = 그 이미지를 쓴 PDF에서만 받는 디코더 WASM."
+}
