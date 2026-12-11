@@ -332,6 +332,42 @@ test('표 칸 안 글 입력과 저장, 저장한 파일을 다시 열어도 같
   await done(page);
 });
 
+test('머리글: 두 번 눌러 들어가 고치고, Esc로 본문에 돌아오며, 저장본 머리글 부품에 들어간다(4-2-5)', async () => {
+  const page = await newPage();
+  await open(page, 'hd.docx', makeDocx(p('본문 하나') + p('본문 둘'), { header: p('머리글 원본') }));
+  await startEdit(page);
+  const box = await page.locator('.page').first().boundingBox(), z = box.width / PAGE_W;
+  const hy = 708 / 1440 * 96 + 8;   // 머리글 거리(w:header) 바로 아래 첫 줄
+  await page.mouse.dblclick(box.x + (X0 + 20) * z, box.y + hy * z);
+  await page.waitForSelector('.edit-zone:not([hidden])', { timeout: 10000 });
+  assert.match(await page.locator('.edit-zone').innerText(), /머리글/);
+  await page.keyboard.press('End'); await settle(page);
+  await page.keyboard.type('X', { delay: 40 }); await settle(page);
+  await page.keyboard.press('Escape'); await settle(page);
+  assert.equal(await page.locator('.edit-zone').isHidden(), true, 'Esc로 본문에 돌아온다');
+  await page.keyboard.type('Y', { delay: 40 }); await settle(page);
+  const r = await save(page);
+  const zp = readZip(r.bytes), hdr = new TextDecoder().decode(await readPart(r.bytes, zp.entries.find((e) => e.name === 'word/header1.xml')));
+  assert.match(hdr, /머리글 원본X/, hdr);
+  assert.ok(r.texts.some((t) => /Y/.test(t)) && !r.texts.some((t) => /X/.test(t)), JSON.stringify(r.texts));
+  await done(page);
+});
+
+test('표: Tab은 다음 칸 글을 고르고 Shift+Tab은 앞 칸으로, 고른 뒤 입력하면 바꿔 쓴다(4-2-5)', async () => {
+  const page = await newPage();
+  await open(page, 'tab.docx', makeDocx(p('앞') + table([['가나', '다라'], ['마바', '사아']]) + p('뒤')));
+  await startEdit(page);
+  const c0 = await caret(page);
+  await clickAt(page, 0, X0 + 12, c0.y + c0.h * 2 + 12);   // 첫 칸
+  await page.keyboard.press('Tab'); await settle(page);       // 둘째 칸 '다라' 고름
+  await page.keyboard.press('Tab'); await settle(page);       // 셋째 칸 '마바'
+  await page.keyboard.press('Shift+Tab'); await settle(page); // 다시 둘째 칸
+  await page.keyboard.type('Q', { delay: 40 }); await settle(page);
+  const r = await save(page);
+  assert.deepEqual(r.texts, ['앞', '가나', 'Q', '마바', '사아', '뒤']);
+  await done(page);
+});
+
 test('편집 중 다른 문서를 열면 저장하지 않은 변경을 묻는다', async () => {
   const page = await newPage();
   await open(page, 'd.docx', BASE());
