@@ -89,7 +89,7 @@ jobs:
         working-directory: apps/web
         run: npm run test:e2e
 
-      - name: 인쇄 E2E (가짜 엔진 Worker: 모든 쪽 준비·Ctrl+P·취소·쪽 크기가 섞인 PDF, CSP 위반 없음)
+      - name: "인쇄 E2E (가짜 엔진 Worker: 모든 쪽 준비·Ctrl+P·취소·쪽 크기가 섞인 PDF, CSP 위반 없음)"
         working-directory: apps/web
         run: npm run test:print
 
