@@ -8,6 +8,7 @@ const $ = (id) => document.getElementById(id);
 const meta = (n) => document.querySelector(`meta[name="${n}"]`)?.getAttribute('content') ?? '';
 const cfg = { workerUrl: meta('sheetfly-worker'), wasmUrl: meta('sheetfly-wasm') };
 const docxCfg = { workerUrl: meta('sheetfly-docx-worker'), wasmUrl: meta('sheetfly-docx-wasm') }; // DOCX 엔진은 열 때만 불러온다(지연 로딩)
+const pdfCfg = { workerUrl: meta('sheetfly-pdf-worker'), wasmUrl: meta('sheetfly-pdf-data') };     // PDF 엔진(pdf.js)도 열 때만. wasmUrl은 자료 폴더(CMap·표준 글꼴·디코더)
 
 const body = document.body;
 const stage = $('stage');
@@ -75,8 +76,9 @@ async function openFile(file, password, fresh = false) {
   const token = ++openToken;
   const kind = await kindOf(file);
   if (token !== openToken) return;
-  const lazy = kind !== 'hwp';   // docx·doc·rtf는 DOCX 엔진 Worker
-  const worker = lazy ? new DocWorker(docxCfg) : (warm ?? spawn());
+  const lazy = kind !== 'hwp';   // pdf는 PDF 엔진 Worker, docx·doc·rtf·xlsx·pptx 등은 DOCX 엔진 Worker
+  const isPdf = kind === 'pdf';
+  const worker = lazy ? new DocWorker(isPdf ? pdfCfg : docxCfg) : (warm ?? spawn());
   if (!lazy) warm = null;
   opening = { worker, token };
   setLoading(true, file.name);
@@ -100,11 +102,16 @@ async function openFile(file, password, fresh = false) {
     $('pages').hidden = false;
     $('empty').hidden = true;
     discardPrint();   // 이전 문서의 인쇄 영역이 남아 있으면 치운다
-    viewer.load(res.sizes, (page) => worker.request('render', { page }).then((r) => r.svg));
+    if (isPdf) {
+      // PDF는 PNG 쪽(배율에 맞춰 다시 그린다) + 글 선택 층
+      viewer.load(res.sizes, (page, scale) => worker.request('render', { page, scale }).then((r) => r.png), {
+        raster: true, textFn: (page) => worker.request('text', { page }).then((r) => r.items),
+      });
+    } else viewer.load(res.sizes, (page) => worker.request('render', { page }).then((r) => r.svg));
     old?.terminate();
     docName = file.name;
     document.title = `${docName} – ${S.appName}`;
-    $('doc-note').hidden = !lazy;
+    $('doc-note').hidden = !lazy || isPdf;
     $('doc-note').textContent = /^xls/.test(kind) ? S.docNotes.sheet : /^ppt/.test(kind) ? S.docNotes.slide : S.docxNote;
     $('file-name').textContent = docName;
     $('file-name').title = docName;

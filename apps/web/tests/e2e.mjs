@@ -262,8 +262,8 @@ test('오류: 빈 파일, 가짜 확장자, 손상 파일, 미지원 형식, 너
   assert.match(await waitError(page), /손상되었거나 지원하지 않는 형식/);
   await page.click('#error-close');
 
-  await openBuffer(page, 'noext', Buffer.from('%PDF-1.7\n' + 'x'.repeat(100)));
-  assert.match(await waitError(page), /PDF 형식은 아직 지원하지 않습니다/);
+  await openBuffer(page, 'noext', Buffer.from('%PDF-1.7\n' + 'x'.repeat(100)));   // PDF는 4-3-1부터 지원 형식: 머리만 있는 가짜는 PDF 엔진이 손상으로 판정
+  assert.match(await waitError(page), /손상되었거나 지원하지 않는 형식/);
   await page.click('#error-close');
 
   // Playwright는 50MB 넘는 버퍼를 받지 않으므로 임시 파일 경로로 올린다 (ASCII 경로)

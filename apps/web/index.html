@@ -14,6 +14,8 @@
   <meta name="sheetfly-hwp-edit" content="%HWP_EDIT%">
   <meta name="sheetfly-docx-edit" content="%DOCX_EDIT%">
   <meta name="sheetfly-docx-wasm" content="%DOCX_WASM%">
+  <meta name="sheetfly-pdf-worker" content="%PDF_WORKER%">
+  <meta name="sheetfly-pdf-data" content="%PDF_DATA%">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="%CSS%">
 </head>
@@ -137,7 +139,7 @@
 
   <div id="print-root" class="print-root" aria-hidden="true"></div>
   <p id="status" class="sr-only" role="status" aria-live="polite"></p>
-  <input id="file-input" type="file" accept=".hwp,.hwpx,.docx,.doc,.rtf,.xlsx,.xls,.pptx,.ppt" hidden>
+  <input id="file-input" type="file" accept=".pdf,.hwp,.hwpx,.docx,.doc,.rtf,.xlsx,.xls,.pptx,.ppt" hidden>
   <script type="module" src="%MAIN%"></script>
 </body>
 </html>

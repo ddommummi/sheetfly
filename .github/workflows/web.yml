@@ -93,6 +93,24 @@ jobs:
         working-directory: apps/web
         run: npm run test:print
 
+      - name: "PDF 단위 시험 (글 위치·찾기, PDF Worker 열기·그리기·글·암호·손상 — Node, @napi-rs/canvas)"
+        working-directory: apps/web
+        run: npm run test:pdf
+
+      - name: "PDF E2E (열기·확대 다시 그리기·찾기·글 선택 복사·인쇄·열기 암호·CMap, 외부 요청·CSP 위반 0)"
+        working-directory: apps/web
+        run: npm run test:pdf-e2e
+
+      - name: "PDF 크래시 시험 (pdf.js 공개 시험 PDF 약 1,100개, Worker가 죽거나 멈춘 파일 0)"
+        working-directory: apps/web
+        run: |
+          sh ../../tools/pdf-corpus/fetch-pdfjs-corpus.sh "$RUNNER_TEMP/pdfjs"
+          npm run test:pdf-corpus -- "$RUNNER_TEMP/pdfjs/test/pdfs" --pages 2 --timeout 60
+
+      - name: 배포물 라이선스 검사 (LGPL 개발 의존성·GPL 글꼴이 dist에 없음)
+        working-directory: apps/web
+        run: npm run check:dist
+
       - name: "rhwp 패치 회귀 (tools/rhwp-patches — 빌드에 들어갔는지, 고치기로 한 모양)"
         working-directory: apps/web
         run: npm run test:rhwp-patches
