@@ -21,7 +21,7 @@
 |---|---|---|
 | 단위 `tests/pdf-unit.mjs` | 글 위치·찾기·사각형 순수 함수, Worker를 Node 대역(`tests/pdf-node-env.mjs`: `@napi-rs/canvas`로 `OffscreenCanvas` 흉내)으로: 열기·쪽 크기(세로·가로·돌린 쪽)·그리기·한국어 글(부분 글꼴·CID+CMap)·찾기·암호·손상 | 13/13 통과(로컬) |
 | E2E `tests/e2e-pdf.mjs` | 실제 Chromium(CSP 포함): 열기·쪽 이동, 확대하면 큰 그림으로 다시 그림·글 층이 쪽과 같은 크기, 찾기(한국어·영문·대소문자), 글 선택·복사(클립보드), 인쇄(150dpi, 세로·가로 `@page`), 열기 암호, 머리만 PDF, CMap을 우리 사이트에서 받음, 확장자 없는 PDF. 외부 요청·CSP 위반·페이지 오류 0 | CI 결과는 4절 |
-| 크래시 `tests/pdf-corpus.mjs` | pdf.js 공개 시험 PDF(커밋 고정, `tools/pdf-corpus/fetch-pdfjs-corpus.sh`)를 열고 첫 2쪽을 그리고 글을 읽는다. Worker가 죽거나 시간을 넘기거나 약속한 오류 코드 밖의 오류 = 실패 | CI 결과는 4절 |
+| 크래시 `tests/pdf-corpus.mjs` | pdf.js 공개 시험 PDF(커밋 고정, `tools/pdf-corpus/fetch-pdfjs-corpus.sh`)를 열고 첫 2쪽을 그리고 글을 읽는다. 엔진은 자식 스레드(`tests/pdf-corpus-child.mjs`)에서 돌고, 파일 하나가 제한 시간을 넘기면 스레드를 끝내고 새로 띄운다. Worker가 죽거나 시간을 넘기거나 약속한 오류 코드 밖의 오류 = 실패(알려진 엔진 멈춤 3개는 따로 센다) | 4절 |
 | 시험 문서 | `tests/fixtures/sample.pdf`(3쪽: 한국어 나눔고딕 부분 글꼴, 영문 표준 글꼴 가로 쪽, `/Rotate 90`), `sample-cid.pdf`(글꼴을 넣지 않은 한국어), `encrypted.pdf`(암호 `sheetfly`). 만드는 법 `tests/fixtures/make-pdf-fixtures.py` | |
 
 ## 3. 크기 (`npm run budget`, brotli q11, 지연 로딩)
@@ -34,8 +34,18 @@
 
 첫 화면(HWP 뷰어) 전송량은 바뀌지 않는다. 엔진 시험의 약 424KB(기본 빌드)보다 14KB 큰 것은 레거시 빌드의 core-js 보충 코드 때문이다(D-062).
 
-## 4. CI 결과
-(CI 실행 뒤 채운다)
+## 4. 크래시 시험과 엔진 멈춤
+로컬(1,127개, 첫 2쪽, 파일당 20초): 열림 1,108, 그린 쪽 1,199, 암호 11, 약속한 오류 5, 163초. 처음 돌렸을 때 실패 4개가 나왔고 이렇게 했다.
+
+| 파일 | 원인 | 조치 |
+|---|---|---|
+| `type3_glyph_error.pdf` | 캔버스 예외(음수 반지름 `createRadialGradient`, `DOMException`)의 숫자 `code`가 오류 코드로 그대로 나갔다 | `pdf-worker.js`가 우리 오류(문자열 코드의 평범한 객체)만 그대로 넘기고 나머지는 분류한다(`render_failed`·`corrupt`) |
+| `bug2099432_w.pdf`, `bug2099432_w2.pdf` | pdfjs-dist 6.5.438이 CID 글꼴 `/W` 배열의 2^53 번호에서 동기 무한 반복에 빠진다(그리기 단계). Worker 안의 20초 제한은 이벤트 루프가 막혀 돌지 못한다 | 아래 멈춤 감시. 시험에서는 "알려진 엔진 멈춤"으로 따로 센다 |
+| `issue22630.pdf` | 첫 쪽 그리기가 끝나지 않는다(같은 성격) | 같음 |
+
+**멈춤 감시**(`client.js` `hangMs`, PDF만 45초): 요청이 남아 있는데 Worker가 45초 동안 아무 답도 없으면 Worker를 끝내고 "문서를 그리던 엔진이 응답하지 않아 작업을 중단했습니다" 안내를 띄운다. 화면과 다른 문서는 그대로 쓸 수 있다. 정상 Worker는 쪽마다 20초 제한으로 늦어도 그 안에 답하므로 감시가 잘못 끊지 않는다. 시험 문서 `tests/fixtures/hang.pdf`(같은 결함을 일으키는 1KB 문서)로 E2E가 확인한다. 세 파일은 pdf.js에 이 판 뒤에 시험 파일로 들어왔으므로, pdf.js를 올리면 `tests/pdf-corpus.mjs`의 목록을 다시 본다.
+
+CI 결과는 PR 설명에 적는다.
 
 ## 5. 한계와 다음
 - **표준 14종 글꼴 중 Helvetica 계열**은 pdf.js가 LiberationSans로 그리는데, 이것을 넣지 않으므로 기기 글꼴(sans-serif)로 그린다. 글자 폭은 PDF의 폭 정보를 따르므로 줄 배치는 같고 글자 모양만 다르다. Times·Courier·Symbol·ZapfDingbats는 Foxit 글꼴(BSD)로 그린다.
@@ -43,4 +53,5 @@
 - 색 관리(qcms)용 WASM은 pdfjs-dist 6.5.438에 들어 있지 않아 ICC 색 변환은 pdf.js 기본 근사로 한다.
 - 글 선택은 글자 폭이 조각 안에서 고르다고 본다(찾기 강조도 같은 근사). 세로쓰기 PDF는 확인하지 못했다.
 - 오너 업무 PDF 확인은 파일을 받은 뒤 로컬에서 한다(저장소에 넣지 않는다, 결정 4).
+- 엔진이 멈춘 문서는 멈춘 쪽만이 아니라 문서 전체를 닫는다(Worker 하나에 문서 하나). 멈춘 쪽만 빼고 다시 여는 것은 다음에 본다.
 - 다음: 쪽 축소판·책갈피 목차(4-3-1 뒤), 4-3-2 주석·폼.

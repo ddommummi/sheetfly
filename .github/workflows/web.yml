@@ -97,15 +97,16 @@ jobs:
         working-directory: apps/web
         run: npm run test:pdf
 
-      - name: "PDF E2E (열기·확대 다시 그리기·찾기·글 선택 복사·인쇄·열기 암호·CMap, 외부 요청·CSP 위반 0)"
+      - name: "PDF E2E (열기·확대 다시 그리기·찾기·글 선택 복사·인쇄·열기 암호·CMap·엔진 멈춤 감시, 외부 요청·CSP 위반 0)"
         working-directory: apps/web
         run: npm run test:pdf-e2e
 
-      - name: "PDF 크래시 시험 (pdf.js 공개 시험 PDF 약 1,100개, Worker가 죽거나 멈춘 파일 0)"
+      - name: "PDF 크래시 시험 (pdf.js 공개 시험 PDF 약 1,100개, 파일마다 스레드 시간 제한, 알려진 엔진 멈춤 밖의 실패 0)"
         working-directory: apps/web
+        timeout-minutes: 20
         run: |
           sh ../../tools/pdf-corpus/fetch-pdfjs-corpus.sh "$RUNNER_TEMP/pdfjs"
-          npm run test:pdf-corpus -- "$RUNNER_TEMP/pdfjs/test/pdfs" --pages 2 --timeout 60
+          npm run test:pdf-corpus -- "$RUNNER_TEMP/pdfjs/test/pdfs" --pages 2 --timeout 30
 
       - name: 배포물 라이선스 검사 (LGPL 개발 의존성·GPL 글꼴이 dist에 없음)
         working-directory: apps/web

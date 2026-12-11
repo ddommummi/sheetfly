@@ -1,7 +1,7 @@
 // E2E(PDF, 4-3-1): tests/fixtures의 PDF를 실제 Chromium에서 (CSP 헤더 포함) 열어 사용자 시나리오를 검증한다.
 //   node tests/e2e-pdf.mjs        (먼저 npm run build)
 // 확인하는 것: 열기·쪽 크기·쪽 이동, 확대하면 더 큰 그림으로 다시 그림, 찾기 강조, 글 선택·복사, 인쇄(쪽 크기 섞임),
-//   열기 암호, 머리만 PDF인 파일, 글꼴을 넣지 않은 한국어(CMap을 우리 사이트에서 받음), 외부 요청·CSP 위반·페이지 오류 0.
+//   열기 암호, 머리만 PDF인 파일, 글꼴을 넣지 않은 한국어(CMap을 우리 사이트에서 받음), 엔진 멈춤 감시, 외부 요청·CSP 위반·페이지 오류 0.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -185,5 +185,17 @@ test('확장자가 없어도 내용이 PDF면 PDF로 연다', async () => {
   await openPdf(page, '이름없음', fx('sample.pdf'));
   assert.equal(await page.locator('.page').count(), 3);
   assert.equal(await textOf(page, 0) !== null, true);
+  await done(page);
+});
+
+test('엔진 멈춤: 그리기가 끝나지 않는 PDF는 멈춤 감시가 Worker를 끝내고 안내한다, 다음 PDF는 정상으로 연다', async () => {
+  // hang.pdf: pdfjs-dist 6.5.438이 CID 글꼴 /W의 2^53 번호에서 동기 무한 반복에 빠진다(공개 시험 bug2099432_w.pdf와 같은 결함).
+  const page = await newPage();
+  await send(page, 'hang.pdf', fx('hang.pdf'));
+  await waitState(page, 'ready', 60000);
+  await page.waitForFunction(() => !document.getElementById('error').hidden, null, { timeout: 90000 });
+  assert.match(await page.locator('#error-text').innerText(), /응답하지 않아/);
+  await openPdf(page, 'a.pdf', fx('sample.pdf'));
+  assert.equal(await page.locator('.page').count(), 3);
   await done(page);
 });

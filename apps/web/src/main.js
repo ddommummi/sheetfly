@@ -8,7 +8,7 @@ const $ = (id) => document.getElementById(id);
 const meta = (n) => document.querySelector(`meta[name="${n}"]`)?.getAttribute('content') ?? '';
 const cfg = { workerUrl: meta('sheetfly-worker'), wasmUrl: meta('sheetfly-wasm') };
 const docxCfg = { workerUrl: meta('sheetfly-docx-worker'), wasmUrl: meta('sheetfly-docx-wasm') }; // DOCX 엔진은 열 때만 불러온다(지연 로딩)
-const pdfCfg = { workerUrl: meta('sheetfly-pdf-worker'), wasmUrl: meta('sheetfly-pdf-data') };     // PDF 엔진(pdf.js)도 열 때만. wasmUrl은 자료 폴더(CMap·표준 글꼴·디코더)
+const pdfCfg = { workerUrl: meta('sheetfly-pdf-worker'), wasmUrl: meta('sheetfly-pdf-data'), hangMs: 45000 };     // PDF 엔진(pdf.js)도 열 때만. wasmUrl은 자료 폴더(CMap·표준 글꼴·디코더)
 
 const body = document.body;
 const stage = $('stage');
@@ -178,12 +178,12 @@ viewer.addEventListener('zoomchange', (e) => {
 });
 viewer.addEventListener('rendererror', (e) => {
   const err = e.detail.error;
-  if (err && err.code === 'worker_crashed') {
+  if (err && (err.code === 'worker_crashed' || err.code === 'worker_hung')) {
     docWorker?.terminate(); docWorker = null;
     viewer.clear();
     $('pages').hidden = true; $('empty').hidden = false;
     setState('empty');
-    showError('worker_crashed');
+    showError(err.code);
   }
 });
 

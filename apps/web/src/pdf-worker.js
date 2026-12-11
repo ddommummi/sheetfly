@@ -124,6 +124,10 @@ async function openDocument({ buffer, password }) {
   return { pageCount: n, sizes: s.slice(), meta: { encrypted: !!password } };
 }
 
+// 우리가 던진 오류({ code: 'render_failed', … } 같은 평범한 객체)인지. 캔버스·DOM 예외(DOMException)도 code(숫자)가 있어
+// 그대로 넘기면 약속하지 않은 오류 코드가 된다(공개 시험 PDF type3_glyph_error.pdf: 음수 반지름 createRadialGradient).
+const isOurs = (e) => !!e && typeof e.code === 'string' && !(e instanceof Error);
+
 const withTimeout = (p, ms, onTimeout) => new Promise((resolve, reject) => {
   const t = setTimeout(() => { onTimeout?.(); reject({ code: 'render_failed', message: 'render timeout' }); }, ms);
   p.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
@@ -148,7 +152,7 @@ async function renderPage({ page, scale }) {
   try {
     await withTimeout(job.promise, RENDER_TIMEOUT_MS, () => job.cancel());
   } catch (e) {
-    if (e && e.code) throw e;
+    if (isOurs(e)) throw e;
     if (e?.name === 'RenderingCancelledException') throw { code: 'cancelled', message: 'cancelled' };
     throw { code: 'render_failed', message: String(e?.message || e) };
   }
@@ -229,6 +233,6 @@ self.onmessage = async (e) => {
     if (m.type === 'close') { await closeDocument(); return reply({}); }
     fail({ code: 'unknown', message: `unknown message ${m.type}` });
   } catch (err) {
-    fail(err && err.code ? err : classify(err));
+    fail(isOurs(err) ? err : classify(err));
   }
 };

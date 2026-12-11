@@ -372,7 +372,7 @@
 
 ### D-062 4-3-1 PDF 뷰어: pdf.js 레거시 빌드, GPL 글꼴은 넣지 않는다 (2026-12-11, 오너 "그럼 pdf.js로 진행해줘")
 - 오너 결정: pdf.js(`pdfjs-dist` 6.5.438, Apache-2.0)를 프로젝트 의존성으로 넣는다(`apps/web/package.json`의 첫 런타임 의존성, 버전 고정).
-- 구현 결정: ① **레거시 빌드**를 쓴다 — 기본 빌드는 `Map.getOrInsertComputed`·`Math.sumPrecise`·`Uint8Array.fromBase64`를 보충 없이 써서 시험 환경(Node 22)과 오래된 브라우저에서 돌지 않는다. 대가는 core-js 보충 코드로 묶음이 약 14KB 커진 것(brotli 438,266B, PDF를 열 때만) ② pdfjs-dist에 든 **LiberationSans(GPL-2.0 + 글꼴 예외)는 배포물에 넣지 않는다**(라이선스 정책 금지 목록 `licensing/deny.toml`) — Helvetica 계열은 기기 글꼴로 그리고, `check-dist`가 파일 이름으로 막는다 ③ QuickJS(PDF 안 자바스크립트)는 넣지 않는다 ④ pdf.js 자체 Worker를 띄우지 않고 우리 Worker 안에서 돌린다.
+- 구현 결정: ① **레거시 빌드**를 쓴다 — 기본 빌드는 `Map.getOrInsertComputed`·`Math.sumPrecise`·`Uint8Array.fromBase64`를 보충 없이 써서 시험 환경(Node 22)과 오래된 브라우저에서 돌지 않는다. 대가는 core-js 보충 코드로 묶음이 약 14KB 커진 것(brotli 438,266B, PDF를 열 때만) ② pdfjs-dist에 든 **LiberationSans(GPL-2.0 + 글꼴 예외)는 배포물에 넣지 않는다**(라이선스 정책 금지 목록 `licensing/deny.toml`) — Helvetica 계열은 기기 글꼴로 그리고, `check-dist`가 파일 이름으로 막는다 ③ QuickJS(PDF 안 자바스크립트)는 넣지 않는다 ④ pdf.js 자체 Worker를 띄우지 않고 우리 Worker 안에서 돌린다 ⑤ pdf.js가 깨진 글꼴에서 동기 무한 반복에 빠지면 Worker 안의 시간 제한이 돌지 못하므로, PDF Worker는 화면 쪽 **멈춤 감시**(요청이 남았는데 45초 동안 답이 없으면 Worker를 끝내고 안내)를 둔다. 공개 시험 PDF 3개가 이 판에서 멈춘다(`report-pdf.md` 4절).
 - 결과: `docs/phase4/report-pdf.md`. 고지는 `NOTICE`·`THIRD_PARTY_LICENSES` 7절(pdf.js Apache-2.0, core-js MIT, Adobe CMap·Foxit 글꼴·PDFium JBIG2 BSD-3, OpenJPEG BSD-2, qcms MIT, ICC CC0)·`/licenses`.
 - 남은 것: 오너 업무 PDF 로컬 확인(파일을 받은 뒤), 쪽 축소판·책갈피 목차, 4-3-2 주석·폼.
 
