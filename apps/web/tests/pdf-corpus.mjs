@@ -17,11 +17,11 @@ if (!dir) { console.error('사용법: node tests/pdf-corpus.mjs <폴더> [--page
 
 // pdfjs-dist 6.5.438이 그리기에서 동기 무한 반복에 빠지는 공개 시험 PDF(이 판 뒤에 pdf.js에 시험 파일로 들어왔다).
 // Worker 안의 시간 제한은 돌지 못하므로 뷰어는 client.js의 멈춤 감시(hangMs)로 Worker를 끝내고 'worker_hung' 안내를 띄운다.
-// 여기 적힌 파일의 시간 초과는 실패로 세지 않고 따로 보고한다. 목록 밖에서 새로 멈추면 실패다. pdf.js를 올리면 이 목록을 다시 본다.
+// 여기 적힌 파일의 시간 초과·스레드 종료는 실패로 세지 않고 따로 보고한다. 목록 밖에서 새로 멈추면 실패다. pdf.js를 올리면 이 목록을 다시 본다.
 const KNOWN_HANG = new Map([
   ['bug2099432_w.pdf', 'CID 글꼴 /W 배열의 2^53 번호에서 i++가 멈춘다'],
   ['bug2099432_w2.pdf', '같은 결함의 변형'],
-  ['issue22630.pdf', '첫 쪽 그리기가 끝나지 않는다'],
+  ['issue22630.pdf', '첫 쪽 그리기가 끝나지 않거나(로컬) 스레드 메모리가 넘친다(CI)'],
 ]);
 
 let files = readdirSync(dir).filter((f) => /\.pdf$/i.test(f)).sort();
@@ -31,7 +31,7 @@ const srv = await dataServer();
 let child = null, canRender = false;
 async function spawn() {
   child = new Worker(new URL('./pdf-corpus-child.mjs', import.meta.url), { workerData: { url: srv.url } });
-  child.on('error', () => {});
+  child.on('error', (e) => { child.lastError = String(e?.code || e?.message || e).slice(0, 80); });
   await new Promise((res, rej) => {
     child.once('message', (m) => { canRender = m.canRender; res(); });
     child.once('error', rej);
@@ -62,13 +62,14 @@ async function one(name, bytes) {
     const timer = setTimeout(() => res({ kind: 'timeout' }), TIMEOUT);
     const done = (v) => { clearTimeout(timer); c.off('message', onMsg); c.off('exit', onExit); res(v); };
     const onMsg = (m) => done(m);
-    const onExit = (code) => done({ kind: 'crash', detail: `스레드 종료 ${code}` });
+    const onExit = (code) => done({ kind: 'crash', detail: `스레드 종료 ${code}${c.lastError ? ` (${c.lastError})` : ''}` });
     c.on('message', onMsg); c.on('exit', onExit);
     c.postMessage({ name, buffer, pages: PAGES }, [buffer]);
   });
   if (r.kind === 'timeout' || r.kind === 'crash') {
-    if (r.kind === 'timeout' && KNOWN_HANG.has(name)) { stat.known.push(name); console.log(`  알려진 엔진 멈춤 ${name}: ${KNOWN_HANG.get(name)}`); }
-    else fail(name, r.kind === 'timeout' ? `시간 초과(${TIMEOUT / 1000}초)` : r.detail);
+    const why = r.kind === 'timeout' ? `시간 초과(${TIMEOUT / 1000}초)` : r.detail;
+    if (KNOWN_HANG.has(name)) { stat.known.push(name); console.log(`  알려진 엔진 멈춤 ${name}: ${KNOWN_HANG.get(name)} — ${why}`); }
+    else fail(name, why);
     await c.terminate().catch(() => {});
     child = null;
     return;

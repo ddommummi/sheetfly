@@ -41,11 +41,11 @@
 |---|---|---|
 | `type3_glyph_error.pdf` | 캔버스 예외(음수 반지름 `createRadialGradient`, `DOMException`)의 숫자 `code`가 오류 코드로 그대로 나갔다 | `pdf-worker.js`가 우리 오류(문자열 코드의 평범한 객체)만 그대로 넘기고 나머지는 분류한다(`render_failed`·`corrupt`) |
 | `bug2099432_w.pdf`, `bug2099432_w2.pdf` | pdfjs-dist 6.5.438이 CID 글꼴 `/W` 배열의 2^53 번호에서 동기 무한 반복에 빠진다(그리기 단계). Worker 안의 20초 제한은 이벤트 루프가 막혀 돌지 못한다 | 아래 멈춤 감시. 시험에서는 "알려진 엔진 멈춤"으로 따로 센다 |
-| `issue22630.pdf` | 첫 쪽 그리기가 끝나지 않는다(같은 성격) | 같음 |
+| `issue22630.pdf` | 첫 쪽 그리기가 끝나지 않는다(로컬). CI 러너에서는 스레드 메모리가 넘쳐 스레드가 끝났다 | 같음. 문서를 연 뒤 Worker가 오류로 죽어도(`worker_failed`) 엔진 오류 안내를 띄우고 문서를 닫는다 |
 
 **멈춤 감시**(`client.js` `hangMs`, PDF만 45초): 요청이 남아 있는데 Worker가 45초 동안 아무 답도 없으면 Worker를 끝내고 "문서를 그리던 엔진이 응답하지 않아 작업을 중단했습니다" 안내를 띄운다. 화면과 다른 문서는 그대로 쓸 수 있다. 정상 Worker는 쪽마다 20초 제한으로 늦어도 그 안에 답하므로 감시가 잘못 끊지 않는다. 시험 문서 `tests/fixtures/hang.pdf`(같은 결함을 일으키는 1KB 문서)로 E2E가 확인한다. 세 파일은 pdf.js에 이 판 뒤에 시험 파일로 들어왔으므로, pdf.js를 올리면 `tests/pdf-corpus.mjs`의 목록을 다시 본다.
 
-CI 결과는 PR 설명에 적는다.
+CI(실행 48717779875): 1,127개 136초, 열림 1,108, 그린 쪽 1,199, 암호 11, 약속한 오류 5, 알려진 엔진 멈춤 3(그중 `issue22630.pdf`는 스레드 메모리 초과), 그 밖의 실패 0. PDF 단위 13/13, PDF E2E 10/10(멈춤 감시 포함).
 
 ## 5. 한계와 다음
 - **표준 14종 글꼴 중 Helvetica 계열**은 pdf.js가 LiberationSans로 그리는데, 이것을 넣지 않으므로 기기 글꼴(sans-serif)로 그린다. 글자 폭은 PDF의 폭 정보를 따르므로 줄 배치는 같고 글자 모양만 다르다. Times·Courier·Symbol·ZapfDingbats는 Foxit 글꼴(BSD)로 그린다.

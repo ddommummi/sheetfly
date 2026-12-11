@@ -178,12 +178,13 @@ viewer.addEventListener('zoomchange', (e) => {
 });
 viewer.addEventListener('rendererror', (e) => {
   const err = e.detail.error;
-  if (err && (err.code === 'worker_crashed' || err.code === 'worker_hung')) {
+  // 문서를 연 뒤 Worker가 죽으면(엔진 오류, 메모리 초과로 Worker 오류, 멈춤 감시) 문서를 닫고 안내한다
+  if (err && (err.code === 'worker_crashed' || err.code === 'worker_failed' || err.code === 'worker_hung')) {
     docWorker?.terminate(); docWorker = null;
     viewer.clear();
     $('pages').hidden = true; $('empty').hidden = false;
     setState('empty');
-    showError(err.code);
+    showError(err.code === 'worker_hung' ? 'worker_hung' : 'worker_crashed');
   }
 });
 
