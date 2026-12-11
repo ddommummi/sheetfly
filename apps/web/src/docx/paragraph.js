@@ -52,7 +52,8 @@ export function inlineTokens(content, measure, notes, track = false) {
         const t = { kind: tk.kind, text: mapped ? tk.text.toUpperCase() : tk.text, nbsp: tk.nbsp, st };
         if (first && tk.kind === 'word' && prevRunLastWord) t.noBreakBefore = true;
         first = false;
-        if (track) { t.o0 = cp; cp += cpLen(tk.text); t.o1 = cp; }
+        if (r.virt) t.virt = true;   // 조판이 덧붙인 글(각주 번호): 문단 글이 아니어서 위치 번호를 달지 않는다
+        else if (track) { t.o0 = cp; cp += cpLen(tk.text); t.o1 = cp; }
         tokens.push(t);
       }
       const last = tokens[tokens.length - 1];

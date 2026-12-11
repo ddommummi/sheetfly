@@ -16,7 +16,7 @@ const R = rng(7);
 let bad = 0;
 for (const n of NS) {
   const body = Array.from({ length: n }, (_, i) => p(`문단 ${i} 가나다라마바사 아자차카타파하 ` + 'lorem ipsum dolor sit amet '.repeat(1 + (i % 6)))).join('');
-  const bytes = new Uint8Array(makeDocx(body)), full = irOf(bytes);
+  const bytes = new Uint8Array(makeDocx(body, { header: p('머리글 가나다') })), full = irOf(bytes);
   const t0 = performance.now();
   const s = await DocxEditSession.open(bytes, full, measure, { readIr: async (b) => irOf(b), layoutDocument });
   const openMs = performance.now() - t0;
@@ -39,10 +39,14 @@ for (const n of NS) {
     let t = performance.now(); await s.enter({ pos: { s: 0, p: q, o: Math.floor(R() * (len + 1)), path: null } }); enter.push(performance.now() - t);
     t = performance.now(); await s.del({ pos: { s: 0, p: q + 1, o: 0, path: null }, dir: 'back' }); del.push(performance.now() - t);
   }
+  // 머리글 입력(4-2-5): 모든 쪽에 되풀이되므로 전체 조판으로 간다.
+  const hf = []; let hp = -1; for (let q = 0; q < s.model.paragraphCount; q++) if (s.model.partKind(q) === 'header') { hp = q; break; }
+  if (hp >= 0) for (let i = 0; i < 30; i++) { const t = performance.now(); const r = await s.insert({ pos: { s: 0, p: hp, o: 0, path: null, hf: { k: 'h', a: s.model.partOf(hp), pg: 0 } }, text: 'a' }); for (const pi of r.view.changed.slice(0, 2)) pageToSvg(s.pages[pi], measure); hf.push(performance.now() - t); }
   const row = (a) => `p50 ${pct(a, 0.5).toFixed(1)} p95 ${pct(a, 0.95).toFixed(1)} max ${Math.max(...a).toFixed(1)}ms`;
   console.log(`문단 ${n}(${s.pageCount}쪽): 열기 ${openMs.toFixed(0)}ms, 전체 조판 ${fullMs.toFixed(0)}ms`);
   console.log(`  글 입력   ${row(typing)}  (그중 바뀐 쪽 SVG 만들기 ${row(render)})`);
   console.log(`  Enter     ${row(enter)}   Backspace(합치기) ${row(del)}   증분 ${s.stats.relayout}·전체 ${s.stats.full}·조정 ${s.stats.reconcile}`);
+  if (hf.length) console.log(`  머리글 입력 ${row(hf)}`);
   if (n <= 1000 && pct(typing, 0.95) > LIMIT) { bad++; console.log(`  ✗ 글 입력 p95 ${pct(typing, 0.95).toFixed(1)}ms가 예산 ${LIMIT}ms를 넘는다`); }
   void model;
 }

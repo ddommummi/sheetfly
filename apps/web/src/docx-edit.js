@@ -4,7 +4,7 @@
 // 위치(pos)는 { s: 0, p: 문서 전체 문단 번호, o: 문단 글 안 code point 번호, path: null, aff? } (docs/phase4/design-docx.md 5절).
 import { DocxEditSession } from './docx/edit/session.js';
 import { EditError } from './docx/edit/model.js';
-import { flattenIr } from './docx/edit/ir.js';
+import { flattenAll } from './docx/edit/ir.js';
 
 /**
  * 편집 세션을 연다. 문서 단위로 편집할 수 없으면(암호 ZIP·UTF-16·변경 내용 추적·문서 보호 등) { code: 'edit_locked', message: 이유 }를 던진다.
@@ -24,7 +24,7 @@ export async function openEdit({ bytes, full, measure, layoutDocument, readIr })
 const CTRL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f￾￿]/g;
 const clean = (t) => String(t ?? '').replace(CTRL, '').replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '');
 
-const texts = (full) => flattenIr(full).filter((b) => b.text).map((b) => b.text);
+const texts = (full) => flattenAll(full).filter((b) => b.text).map((b) => b.text);   // 본문·머리글·바닥글·각주·미주
 /** 두 글 목록이 달라진 곳의 수(길이 차이도 센다). */
 function diffCount(a, b) {
   let d = Math.abs(a.length - b.length);
@@ -63,12 +63,12 @@ async function dispatch(ctx, m) {
   const s = ctx.session;
   switch (m.op) {
     case 'hit': {
-      if (m.enter) return { pos: null, rect: null };   // 머리글·바닥글·각주 두 번 누르기(4-2-5에서)
-      const r = s.hit({ page: m.page, x: m.x, y: m.y });
+      // enter: 머리글·바닥글·각주 두 번 누르기, hf: 그 영역을 편집 중(4-2-5)
+      const r = s.hit({ page: m.page, x: m.x, y: m.y, enter: !!m.enter, hf: m.hf ?? null, drag: !!m.drag });
       return { pos: r.pos, rect: r.rect ?? null, locked: r.locked ?? null };
     }
     case 'caret': return s.caret({ pos: m.pos });
-    case 'move': return s.move({ pos: m.pos, kind: m.kind, px: m.px ?? -1 });
+    case 'move': return s.move({ pos: m.pos, kind: m.kind, px: m.px ?? -1 });   // kind에 nextcell·prevcell(Tab으로 표 칸 옮기기)도 있다
     case 'wordat': return s.wordat({ pos: m.pos, whole: !!m.whole });
     case 'text': return s.text({ a: m.a, b: m.b });
     case 'selrects': return s.selrects({ a: m.a, b: m.b });

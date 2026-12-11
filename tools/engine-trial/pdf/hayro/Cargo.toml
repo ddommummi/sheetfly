@@ -1,0 +1,11 @@
+[package]
+name = "hr"
+version = "0.0.0"
+edition = "2024"
+
+[dependencies]
+hayro = "=0.10.0"
+hayro-svg = "=0.10.0"
+
+# 이 폴더는 sheetfly 작업공간에 속하지 않는다(시험 도구).
+[workspace]

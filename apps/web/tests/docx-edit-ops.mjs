@@ -140,7 +140,7 @@ test('hit·caret·move·selrects·text·wordat·endOf', async () => {
   const { send } = await open(p('가나다라마') + p('둘째 문단'));
   const h = await send('hit', { page: 0, x: 96 + 14.67 * 2.2, y: 100, hf: null, drag: false, s: 0, objs: true });
   assert.equal(h.pos.p, 0); assert.equal(h.pos.o, 2);
-  assert.equal((await send('hit', { page: 0, x: 100, y: 100, enter: true })).pos, null, '머리글·각주 두 번 누르기는 아직 없다');
+  assert.equal((await send('hit', { page: 0, x: 100, y: 100, enter: true })).pos, null, '머리글·각주가 아닌 곳 두 번 누르기는 위치를 주지 않는다(영역 안만)');
   const c = await send('caret', { pos: pos(0, 99) });
   assert.equal(c.pos.o, 5, '범위 밖 위치는 끌어온다');
   assert.ok(c.rect);
