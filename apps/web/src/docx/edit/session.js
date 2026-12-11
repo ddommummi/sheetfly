@@ -472,8 +472,10 @@ export class DocxEditSession {
       if (to > pos.o) { m.deleteRange({ p: pos.p, o: pos.o }, { p: pos.p, o: to }); view = await this.#after(); }
     }
     m.last = null;
+    // 빈 표 칸의 첫 글자(4-2-5): 칸 글의 서식은 표 스타일(머리글 행의 흰 글자 등)에서 오는데 빈 문단에는 IR 런이 없어 거울이 따라 하지 못한다 — 저장본을 다시 읽어 맞춘다(칸마다 한 번)
+    const cellFirst = replace === 0 && !!m.paras[pos.p]?.ghostCell && m.length(pos.p) === 0 && !!this.readIr;
     const r = m.insertText(pos.p, pos.o, text);
-    view = DocxEditSession.#union(view, await this.#after());
+    view = DocxEditSession.#union(view, cellFirst ? await this.#reconcile() : await this.#after());
     if (fmt && text && Object.keys(fmt).length) {   // 서식 단추를 먼저 눌러 둔 경우: 넣은 글에 그 서식을 입힌다(되돌리기는 입력과 한 항목)
       m.last = null; m.formatRange({ p: r.p, o: pos.o }, { p: r.p, o: r.o }, fmt);
       view = DocxEditSession.#union(view, await this.#after());
