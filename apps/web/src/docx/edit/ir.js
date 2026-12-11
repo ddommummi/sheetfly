@@ -1,25 +1,46 @@
 // office_oxide IR(우리 WASM 래퍼의 toJson) ↔ document.xml 문단 열 정렬. IR에는 출처가 없어서, 글 블록을 문서 순서로 펴서 XML 문단 열과 순서·글로 짝짓는다.
 const inl = (content) => (content ?? []).map((c) => (c.text !== undefined ? c.text : c.type === 'line_break' ? '\n' : '')).join('');
 
-/** IR을 문서 순서의 글 블록 목록으로 편다: [{kind, text, node, parent, key}] (글이 없는 블록은 text:null). node는 IR의 문단 객체 그대로다. */
-export function flattenIr(full) {
+/**
+ * IR 요소 배열들을 문서 순서의 글 블록 목록으로 편다: [{kind, text, node, parent, key, cell}] (글이 없는 블록은 text:null). node는 IR의 문단 객체 그대로다.
+ * cell: 표 칸 안 블록이면 바깥 표부터 안쪽 표까지의 칸 경로 [{table, r, c}] (빈 칸에 글을 넣을 때 XML 칸과 IR 칸을 맞추는 데 쓴다).
+ */
+export function flattenElements(roots, skipNotes = false) {
   const out = [];
-  const para = (el, kind, parent, key) => out.push({ kind, text: inl(el.content), node: el, parent, key });
-  const block = (el, parent, key) => {
+  const para = (el, kind, parent, key, cell) => out.push({ kind, text: inl(el.content), node: el, parent, key, cell });
+  const block = (el, parent, key, cell) => {
     switch (el.type) {
-      case 'heading': case 'paragraph': para(el, el.type, parent, key); break;
-      case 'list': for (let i = 0; i < (el.items ?? []).length; i++) listItem(el.items[i], el.items, i); break;
-      case 'table': for (const r of el.rows ?? []) for (const c of r.cells ?? []) (c.content ?? []).forEach((e, i) => block(e, c.content, i)); break;
-      case 'text_box': (el.content ?? []).forEach((e, i) => block(e, el.content, i)); break;
-      default: out.push({ kind: el.type, text: null, node: el, parent, key });
+      case 'heading': case 'paragraph': para(el, el.type, parent, key, cell); break;
+      case 'list': for (let i = 0; i < (el.items ?? []).length; i++) listItem(el.items[i], el.items, i, cell); break;
+      case 'table': (el.rows ?? []).forEach((row, r) => (row.cells ?? []).forEach((c, ci) => { const path = [...(cell ?? []), { table: el, r, c: ci }]; (c.content ?? []).forEach((e, i) => block(e, c.content, i, path)); })); break;
+      case 'text_box': (el.content ?? []).forEach((e, i) => block(e, el.content, i, cell)); break;
+      default: out.push({ kind: el.type, text: null, node: el, parent, key, cell });
     }
   };
-  const listItem = (it, parent, key) => {
-    (it.content ?? []).forEach((e, i) => { if (e.type === 'paragraph' || e.type === 'heading') para(e, 'list', it.content, i); else block(e, it.content, i); });
-    const nn = it.nested; if (nn) (Array.isArray(nn) ? nn : [nn]).forEach((n) => (n.items ?? [n]).forEach((x, i) => listItem(x, n.items ?? [n], i)));
+  const listItem = (it, parent, key, cell) => {
+    (it.content ?? []).forEach((e, i) => { if (e.type === 'paragraph' || e.type === 'heading') para(e, 'list', it.content, i, cell); else block(e, it.content, i, cell); });
+    const nn = it.nested; if (nn) (Array.isArray(nn) ? nn : [nn]).forEach((n) => (n.items ?? [n]).forEach((x, i) => listItem(x, n.items ?? [n], i, cell)));
   };
-  for (const s of full.ir.sections) s.elements.forEach((e, i) => block(e, s.elements, i));
+  for (const els of roots) (els ?? []).forEach((e, i) => { if (!(skipNotes && isNote(e))) block(e, els, i, null); });   // parent는 IR 배열 그대로여야 한다(거울이 그 배열을 고친다)
   return out;
+}
+/** 각주·미주 요소(IR은 마지막 구역 끝에 덧붙인다): 본문 블록이 아니다(그 안 문단은 각주 부품 쪽에서 짝짓는다). */
+export const isNote = (e) => e?.type === 'footnote' || e?.type === 'endnote';
+/** 본문(구역 요소들)의 글 블록. 각주·미주 요소는 뺀다. */
+export const flattenIr = (full) => flattenElements(full.ir.sections.map((s) => s.elements), true);
+
+/** 머리글·바닥글 IR 키: XML의 참조 종류(default·first·even) → 구역 객체의 키 */
+export const HF_KEY = { header: { default: 'header', first: 'first_page_header', even: 'even_page_header' }, footer: { default: 'footer', first: 'first_page_footer', even: 'even_page_footer' } };
+/** IR 각주·미주 요소(메모는 미주 모양으로 오지만 XML 미주 부품에 없으므로 뺀다) */
+export const noteEls = (full, type) => (full.ir.sections.at(-1)?.elements ?? []).filter((e) => e.type === type && !(type === 'endnote' && (e.author || /^Comment\b/.test(e.marker ?? ''))));
+/** 본문·머리글·바닥글·각주·미주의 모든 글 블록(시험·저장 점검용): 머리글은 구역마다 따로 IR 객체가 있어도 한 번만 센다. */
+export function flattenAll(full) {
+  const seen = new Set(), roots = full.ir.sections.map((s) => s.elements);
+  const sig = (h) => JSON.stringify(h, (k, v) => (k === 'pid' || k === 'ver' || k.startsWith('_') ? undefined : v));
+  for (const s of full.ir.sections) for (const k of [...Object.values(HF_KEY.header), ...Object.values(HF_KEY.footer)]) { const h = s[k]; if (h && !seen.has(h) && !seen.has(sig(h))) { seen.add(h); seen.add(sig(h)); roots.push(h.content); } }
+  const notes = [];
+  for (const t of ['footnote', 'endnote']) for (const e of noteEls(full, t)) notes.push(e.content);
+  return [...flattenElements(roots, true), ...flattenElements(notes)];
 }
 
 /**

@@ -45,12 +45,16 @@ export function insertSpans(content, o, str) {
   return out;
 }
 const spanStart = (arr, i) => { let at = 0; for (let k = 0; k < i; k++) at += spanLen(arr[k]); return at; };
-/** 범위 지우기 [a, b): 비게 된 글 조각은 없앤다. */
+/** 범위 지우기 [a, b): 비게 된 글 조각은 없앤다. 범위 안의 길이 없는 조각(각주·미주 참조 등)은 남긴다 — XML 쪽도 글이 아닌 표지 런은 지우지 않는다(4-2-5). */
 export function deleteSpans(content, a, b) {
   const [pre, rest] = splitSpans(content, a);
-  const [, post] = splitSpans(rest, b - a);
-  return [...pre, ...post].filter((s) => s.type !== 'text' || s.text !== '');
+  const [mid, post] = splitSpans(rest, b - a);
+  return [...pre, ...marksOf(mid), ...post].filter((s) => s.type !== 'text' || s.text !== '');
 }
+/** 길이 없는(글이 아닌) 조각만 */
+export const marksOf = (spans) => (spans ?? []).filter((s) => spanLen(s) === 0);
+/** 문단들의 각주·미주 참조 순서(조판이 번호를 매기는 순서) */
+const noteRefs = (nodes) => nodes.flatMap((n) => (n?.content ?? []).filter((c) => c.type === 'footnote_ref' || c.type === 'endnote_ref').map((c) => `${c.type}:${c.note_id}`)).join(',');
 
 // ── 서식: 편집기 속성 ↔ IR ─────────────────────────────────────────────
 const rgb = (h) => { const m = /^#?([0-9a-f]{6})$/i.exec(h ?? ''); return m ? [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16)) : null; };
@@ -134,7 +138,8 @@ export class DocxEditSession {
       this.nodes.set(pv.id, { node: b.node, parent: b.parent, kind: b.kind });
     });
     this.#ghosts();
-    for (const sec of this.ir.sections ?? []) for (const el of sec.elements ?? []) this.#walk(el, el);
+    // 증분 재조판의 단위(최상위 요소)는 본문에만 있다. 머리글·바닥글·각주 문단은 최상위 요소가 없어서(null) 고치면 전체를 다시 조판한다.
+    for (const sec of this.ir.sections ?? []) for (const el of sec.elements ?? []) if (el.type !== 'footnote' && el.type !== 'endnote') this.#walk(el, el);
   }
   #walk(n, top) {
     if (!n || typeof n !== 'object') return;
@@ -150,21 +155,31 @@ export class DocxEditSession {
     const lastAfter = new Map();
     m.paras.forEach((pv, p) => {
       if (!pv.ghost || this.nodes.has(pv.id)) return;
+      if (pv.ghostCell) {   // 빈 표 칸(4-2-5): 칸 내용에 빈 문단 하나
+        const parent = (pv.ghostCell.content ??= []);
+        let node = parent[0];
+        if (node && (parent.length > 1 || node.type !== 'paragraph' || (node.content ?? []).length)) return;
+        if (node) node.pid = pv.id;   // IR에 이미 빈 문단이 있다(문단 속성이 있는 빈 칸)
+        else { node = { type: 'paragraph', content: [], pid: pv.id }; parent.push(node); }
+        this.nodes.set(pv.id, { node, parent, kind: 'paragraph', ghost: true });
+        return;
+      }
       const anchor = pv.ghostAnchor;
       const ent = anchor >= 0 ? this.nodes.get(m.paras[anchor].id) : null;
       if (anchor >= 0 && (!ent || (ent.kind !== 'paragraph' && ent.kind !== 'heading'))) return;
       // 닻과 이 문단 사이(또는 문서 시작과 이 문단 사이)에 표·칸·묶음 경계가 있으면 어느 부모에 넣을지 알 수 없다
-      const from = anchor >= 0 ? at.get(m.paras[anchor]) : 0, to = at.get(pv);
-      if (from === undefined || to === undefined) return;
+      const head = pv.part > 0 ? items.findIndex((x) => x.mark && x.part === pv.part) : 0;   // 부품의 처음(본문은 0, 그 밖은 부품 표지)
+      const from = anchor >= 0 ? at.get(m.paras[anchor]) : head, to = at.get(pv);
+      if (from === undefined || to === undefined || from < 0) return;
       for (let i = from + 1; i < to; i++) { const s = items[i]; if (typeof s === 'string' && boundary.test(s)) return; }
-      if (anchor < 0 && boundary.test(items[0])) return;
+      if (anchor < 0 && pv.part === 0 && boundary.test(items[0])) return;
       const node = { type: 'paragraph', content: [], pid: pv.id };
       let parent, idx;
-      const prevGhost = lastAfter.get(anchor);
+      const gk = `${pv.part}:${anchor}`, prevGhost = lastAfter.get(gk);
       if (anchor >= 0) { parent = ent.parent; idx = parent.indexOf(prevGhost ?? ent.node); if (idx < 0) return; idx++; }
-      else { parent = this.ir.sections?.[0]?.elements; if (!parent) return; idx = prevGhost ? parent.indexOf(prevGhost) + 1 : 0; }
+      else { parent = pv.ghostRoot ?? (pv.part === 0 ? this.ir.sections?.[0]?.elements : null); if (!parent) return; idx = prevGhost ? parent.indexOf(prevGhost) + 1 : 0; }
       parent.splice(idx, 0, node);
-      lastAfter.set(anchor, node);
+      lastAfter.set(gk, node);
       this.nodes.set(pv.id, { node, parent, kind: 'paragraph', ghost: true });
     });
   }
@@ -225,7 +240,8 @@ export class DocxEditSession {
       if (ents.some((e) => e.parent !== A.parent)) return null;
       const node = A.node, Z = ents[ents.length - 1].node, neu = textOf(added[0]), suf = cpLen(neu) - o;
       const zl = cpLen(spansText(Z.content));
-      const content = [...splitSpans(node.content, o)[0], ...splitSpans(Z.content, zl - suf)[1]];
+      const [aKeep, aCut] = splitSpans(node.content, o), [zCut, zKeep] = splitSpans(Z.content, zl - suf);
+      const content = [...aKeep, ...marksOf(aCut), ...marksOf(zCut), ...zKeep];   // 지운 부분의 참조 표지는 XML처럼 남긴다(가운데 문단은 통째로 없어진다)
       if (spansText(content) !== neu) throw new EditError('internal', 'mirror merge differs');
       node.content = content;
       for (let i = 1; i < ents.length; i++) {
@@ -268,10 +284,17 @@ export class DocxEditSession {
   async #after(strict = false) {
     if (!this.model.last) return { from: 0, removed: 0, added: 0, changed: [], pageCount: this.pageCount };   // 모델이 바뀐 게 없다(빈 범위 지우기 등)
     let m = null;
+    const rec = this.model.last, refsBefore = noteRefs(rec.removed.map((pv) => this.nodes.get(pv.id)?.node));
     try { m = this.#mirror(strict); } catch (e) { if (!(e instanceof EditError)) throw e; }
     if (m) {
-      const r = m.top ? this.lay.session.relayout(m.top) : null;
+      // 각주·미주 참조가 없어지거나 늘면 번호가 다시 매겨진다: 증분 재조판은 앞 쪽의 번호를 그대로 쓰므로 전체를 다시 조판한다
+      const refsChanged = refsBefore !== noteRefs(rec.added.map((pv) => this.nodes.get(pv.id)?.node));
+      const r = m.top && !refsChanged ? this.lay.session.relayout(m.top) : null;
       if (r) { this.stats.relayout++; this.geo.invalidate(); return r; }
+      // 머리글·바닥글만 고쳤으면 높이가 그대로일 때 본문은 다시 조판하지 않는다(4-2-5)
+      const k = this.model.parts?.[(rec.added[0] ?? rec.removed[0])?.part ?? 0]?.kind;
+      const h = !m.top && !refsChanged && (k === 'header' || k === 'footer') ? this.lay.session.relayoutHf?.() : null;
+      if (h) { this.stats.relayout++; this.geo.invalidate(); return h; }
       this.#layoutAll();
       return { from: 0, removed: 0, added: this.pageCount, changed: this.lay.pages.map((_, i) => i), pageCount: this.pageCount, full: true };
     }
@@ -292,7 +315,17 @@ export class DocxEditSession {
 
   // ── 위치 ────────────────────────────────────────────────────────────
   #pid(p) { return this.model.paras[p]?.id; }
-  #pos(p, o, aff = 0) { return { s: 0, p, o, path: null, ...(aff ? { aff } : {}) }; }
+  /** 본문 밖 문단(머리글·바닥글·각주·미주)의 영역 표지: 편집기는 hf가 있는 위치를 "영역 편집"으로 다룬다(HWP와 같은 모양, 4-2-5). pg는 머리글·바닥글을 편집 중인 쪽. */
+  #zone(p) {
+    const m = this.model, k = m.partOf(p);
+    if (k <= 0) return null;
+    const kind = m.parts[k].kind, z = { header: 'h', footer: 'f', footnote: 'n', endnote: 'e' }[kind];
+    return kind === 'header' || kind === 'footer' ? { k: z, a: k, pg: this.geo.pg } : { k: z, a: k };
+  }
+  #pos(p, o, aff = 0) { const hf = this.#zone(p); return { s: 0, p, o, path: null, ...(aff ? { aff } : {}), ...(hf ? { hf } : {}) }; }
+  /** 위치가 가리키는 쪽(머리글·바닥글을 편집 중인 쪽)을 질의 범위로 삼는다. */
+  #use(pos) { if (pos?.hf && Number.isInteger(pos.hf.pg)) this.geo.pg = pos.hf.pg; }
+  #lnPart(ln) { return this.model.partOf(this.model.indexOfId(ln.pid)); }
   #rect(p, o, aff = 0) { const pid = this.#pid(p); return pid === undefined ? null : this.geo.caret(pid, o, aff); }
   /** 줄이 있는(캐럿을 놓을 수 있는) 문단인가 */
   navigable(p) { const pid = this.#pid(p); return pid !== undefined && this.geo.has(pid); }
@@ -301,18 +334,38 @@ export class DocxEditSession {
 
   // ── 질의 ────────────────────────────────────────────────────────────
   /** 쪽 좌표 → 글 위치. */
-  hit({ page, x, y }) {
-    const r = this.geo.hit(page, x, y);
+  /**
+   * 본문 위치는 본문 줄에서만 찾는다. enter(두 번 누르기)나 hf(영역 편집 중)면 머리글·바닥글·각주 줄 가운데 누른 자리가 든 영역(줄들의 위아래 범위)을 찾고,
+   * 영역 편집 중에 영역 밖을 누르면 본문 위치를, 두 번 누르기가 영역 밖이면 null을 준다. 영역 편집 중 끌기는 같은 영역 안에 머문다.
+   */
+  hit({ page, x, y, enter = false, hf = null, drag = false }) {
+    let accept = (ln) => this.#lnPart(ln) === 0;
+    if (enter || hf) {
+      if (hf && drag && hf.a > 0) accept = (ln) => this.#lnPart(ln) === hf.a;
+      else {
+        const band = new Map();   // 부품 → [위, 아래]
+        for (const ln of this.geo.pageLines(page)) { const k = this.#lnPart(ln); if (k <= 0) continue; const b = band.get(k); if (b) { b[0] = Math.min(b[0], ln.y); b[1] = Math.max(b[1], ln.y + ln.h); } else band.set(k, [ln.y, ln.y + ln.h]); }
+        let want = -1;
+        for (const [k, [t, b]] of band) if (y >= t - 6 && y <= b + 6) { want = k; break; }
+        if (want > 0) accept = (ln) => this.#lnPart(ln) === want;
+        else if (enter && !hf) return { pos: null };
+      }
+    }
+    const r = this.geo.hit(page, x, y, accept);
     if (!r) return { pos: null };
+    if (r.pid !== undefined && this.#lnPart({ pid: r.pid }) > 0) this.geo.pg = page;
     const p = this.model.indexOfId(r.pid);
     if (p < 0) return { pos: null };
     return { pos: this.#pos(p, r.o, r.aff), rect: r.rect, locked: this.model.lock(p) };
   }
-  caret({ pos }) { const q = this.#clamp(pos); return { rect: this.#rect(q.p, q.o, q.aff), pos: q }; }
+  caret({ pos }) { this.#use(pos); const q = this.#clamp(pos); return { rect: this.#rect(q.p, q.o, q.aff), pos: this.#pos(q.p, q.o, q.aff) }; }
   /** kind: left right up down home end wordleft wordright docstart docend. px는 위·아래 이동 때 유지할 가로 위치(쪽 좌표, -1이면 지금 위치). */
   move({ pos, kind, px = -1 }) {
-    const m = this.model, q = this.#clamp(pos), n = m.paragraphCount;
-    const nav = (p, dir) => { for (let i = p + dir; i >= 0 && i < n; i += dir) if (this.navigable(i)) return i; return -1; };
+    this.#use(pos);
+    const m = this.model, q = this.#clamp(pos), n = m.paragraphCount, part = m.partOf(q.p);
+    // 이동은 같은 부품(본문 / 머리글 하나 / 각주 부품 …) 안에서만
+    const nav = (p, dir) => { for (let i = p + dir; i >= 0 && i < n && m.partOf(i) === part; i += dir) if (this.navigable(i)) return i; return -1; };
+    const ends = () => { let lo = q.p, hi = q.p; while (lo > 0 && m.partOf(lo - 1) === part) lo--; while (hi + 1 < n && m.partOf(hi + 1) === part) hi++; return [lo, hi]; };
     const out = (p, o, aff = 0, extra = {}) => ({ pos: this.#pos(p, o, aff), rect: this.#rect(p, o, aff), ...extra });
     switch (kind) {
       case 'left': {
@@ -329,7 +382,7 @@ export class DocxEditSession {
         return kind === 'home' ? out(q.p, e.a) : out(q.p, e.b, e.ambiguous && !e.last ? 1 : 0);
       }
       case 'up': case 'down': {
-        const r = this.geo.vertical(this.#pid(q.p), q.o, q.aff, kind === 'up' ? -1 : 1, px);
+        const r = this.geo.vertical(this.#pid(q.p), q.o, q.aff, kind === 'up' ? -1 : 1, px, (ln) => this.#lnPart(ln) === part);
         if (!r) return { pos: q, rect: this.#rect(q.p, q.o, q.aff), px };
         const p = m.indexOfId(r.pid);
         return { pos: this.#pos(p, r.o, r.aff), rect: r.rect, px: r.px };
@@ -340,13 +393,34 @@ export class DocxEditSession {
         if (dir > 0 && q.o >= len) { const p = nav(q.p, 1); return p < 0 ? out(q.p, len) : out(p, 0); }
         return out(q.p, wordStep(m.text(q.p), q.o, dir));
       }
-      case 'docstart': { const p = this.navigable(0) ? 0 : nav(0, 1); return p < 0 ? out(q.p, q.o) : out(p, 0); }
-      case 'docend': { const p = this.navigable(n - 1) ? n - 1 : nav(n - 1, -1); return p < 0 ? out(q.p, q.o) : out(p, m.length(p)); }
+      case 'docstart': { const [lo] = ends(), p = this.navigable(lo) ? lo : nav(lo, 1); return p < 0 ? out(q.p, q.o) : out(p, 0); }
+      case 'docend': { const [, hi] = ends(), p = this.navigable(hi) ? hi : nav(hi, -1); return p < 0 ? out(q.p, q.o) : out(p, m.length(p)); }
+      case 'nextcell': case 'prevcell': return this.#cellMove(q.p, kind === 'nextcell' ? 1 : -1);
       default: throw new EditError('range', `unknown move ${kind}`);
     }
   }
+  /**
+   * Tab·Shift+Tab(4-2-5): 같은 표의 다음·앞 칸 글 전체를 고른다({ a, b }). 표 밖이면 { table: false }(편집기가 탭 글자를 넣는다), 마지막·첫 칸이면 { pos: null }.
+   * 칸 안 중첩 표의 문단은 건너뛴다(바깥 칸 단위로 움직인다).
+   */
+  #cellMove(p0, dir) {
+    const m = this.model, c = m.cellOf(p0), n = m.paragraphCount;
+    if (!c) return { pos: null, table: false };
+    const at = (i) => { const ci = m.cellOf(i); if (!ci) return 'out'; if (ci.depth > c.depth) return 'inner'; if (ci.depth < c.depth || ci.tid !== c.tid) return 'out'; return ci; };
+    let hit = -1;
+    for (let i = p0 + dir; i >= 0 && i < n; i += dir) { const r = at(i); if (r === 'out') break; if (r === 'inner') continue; if (r.key !== c.key) { hit = i; break; } }
+    if (hit < 0) return { pos: null };
+    const key = m.cellOf(hit).key;
+    let lo = hit, hi = hit;
+    while (lo > 0) { const r = at(lo - 1); if (r === 'inner' || (r !== 'out' && r.key === key)) lo--; else break; }
+    while (hi + 1 < n) { const r = at(hi + 1); if (r === 'inner' || (r !== 'out' && r.key === key)) hi++; else break; }
+    while (lo < hi && at(lo) === 'inner') lo++;
+    while (hi > lo && at(hi) === 'inner') hi--;
+    return { a: this.#pos(lo, 0), b: this.#pos(hi, m.length(hi)), pos: this.#pos(hi, m.length(hi)), rect: this.#rect(hi, m.length(hi)) };
+  }
   /** 선택 영역의 줄별 사각형(HWP의 selrects와 같은 모양). */
   selrects({ a, b }) {
+    this.#use(a);
     if (this.#cmp(a, b) > 0) [a, b] = [b, a];
     const rects = [];
     for (let p = a.p; p <= b.p; p++) {
@@ -364,6 +438,7 @@ export class DocxEditSession {
     return { text: parts.join('\n') };
   }
   wordat({ pos, whole = false }) {
+    this.#use(pos);
     const q = this.#clamp(pos), len = this.model.length(q.p);
     const [x, y] = whole ? [0, len] : wordRange(this.model.text(q.p), q.o);
     return { a: this.#pos(q.p, x), b: this.#pos(q.p, y) };
@@ -387,6 +462,7 @@ export class DocxEditSession {
    * 글 넣기. group이면 직전 입력과 한 되돌리기 묶음(연속 타자). replace > 0이면 pos 뒤의 그만큼을 먼저 지운다(한글 조합 중 글자 바꿔 넣기).
    */
   async insert({ pos, text, group = false, replace = 0, fmt = null }) {
+    this.#use(pos);
     const cont = group && this.groupOpen, m = this.model, n0 = m.undoStack.length;
     this.groupOpen = true;   // 이 입력은 뒤따르는 연속 입력(group)이 이어 붙일 수 있다(묶음의 첫 글자도 같은 항목이다)
     let view = null;
@@ -407,6 +483,7 @@ export class DocxEditSession {
   }
   /** 여러 줄 붙여넣기: 글을 줄마다 넣고 문단을 나눈다. 되돌리기 한 묶음이고, 화면은 저장본을 다시 읽어 맞춘다(구조가 크게 바뀌므로). */
   async paste({ pos, text }) {
+    this.#use(pos);
     this.groupOpen = false;
     const lines = String(text).replace(/\r\n?/g, '\n').split('\n'), m = this.model;
     if (lines.length === 1) return this.insert({ pos, text: lines[0] });
@@ -441,6 +518,7 @@ export class DocxEditSession {
   }
   /** 서식 편집 공통(글자: 굵게·기울임·밑줄·취소선·크기·색·글꼴·형광펜을 [a, b)에, 문단: 정렬·들여쓰기·문단 간격·줄 간격을 a.p ~ b.p에). 여러 문단이면 되돌리기 한 번. */
   async #fmtOp(a, b, props, para) {
+    this.#use(a);
     this.groupOpen = false;
     if (this.#cmp(a, b) > 0) [a, b] = [b, a];
     const m = this.model, n0 = m.undoStack.length, multi = a.p !== b.p;
@@ -537,6 +615,7 @@ export class DocxEditSession {
   /** 되돌리기 묶음 경계(연속 입력을 여기서 끊는다). */
   mark() { this.groupOpen = false; }
   async delrange({ a, b }) {
+    this.#use(a);
     this.groupOpen = false;
     this.model.last = null;
     if (this.#cmp(a, b) > 0) [a, b] = [b, a];
@@ -545,6 +624,7 @@ export class DocxEditSession {
     return { pos: this.#pos(r.p, r.o), rect: this.#rect(r.p, r.o), view };
   }
   async enter({ pos }) {
+    this.#use(pos);
     this.groupOpen = false;
     this.model.last = null;
     const r = this.model.splitParagraph(pos.p, pos.o);
@@ -553,16 +633,17 @@ export class DocxEditSession {
   }
   /** dir: 'back' | 'fwd'. */
   async del({ pos, dir }) {
+    this.#use(pos);
     this.groupOpen = false;
     this.model.last = null;
     const m = this.model, len = m.length(pos.p);
     let r;
     if (dir === 'back') {
       if (pos.o > 0) r = m.deleteRange({ p: pos.p, o: pos.o - 1 }, { p: pos.p, o: pos.o });
-      else if (pos.p > 0) r = m.mergeBack(pos.p);
+      else if (pos.p > 0 && m.partOf(pos.p - 1) === m.partOf(pos.p)) r = m.mergeBack(pos.p);
       else return { pos, rect: this.#rect(pos.p, pos.o), view: null };
     } else if (pos.o < len) r = m.deleteRange({ p: pos.p, o: pos.o }, { p: pos.p, o: pos.o + 1 });
-    else if (pos.p + 1 < m.paragraphCount) { m.mergeBack(pos.p + 1); r = { p: pos.p, o: pos.o }; }
+    else if (pos.p + 1 < m.paragraphCount && m.partOf(pos.p + 1) === m.partOf(pos.p)) { m.mergeBack(pos.p + 1); r = { p: pos.p, o: pos.o }; }
     else return { pos, rect: this.#rect(pos.p, pos.o), view: null };
     const view = await this.#after();
     return { pos: this.#pos(r.p, r.o), rect: this.#rect(r.p, r.o), view };

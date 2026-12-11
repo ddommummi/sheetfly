@@ -121,6 +121,7 @@ export function layoutDocument(ir, measure, opts = {}) {
     const ftr = hfLayout(sec, 'footer', geo, page);
     if ((hdr && hdr.field) || (ftr && ftr.field)) fieldPages.push({ page, sec, geo, hdr, ftr, key: `${pageNo}|1|1` });
     let top = geo.mt, bottom = geo.H - geo.mb;
+    const hfAt = items.length;
     if (hdr) {
       for (const it of hdr.items) items.push({ ...shift(it, geo.ml, geo.hd), hf: true });
       top = Math.max(top, geo.hd + hdr.h);
@@ -131,6 +132,7 @@ export function layoutDocument(ir, measure, opts = {}) {
       bottom = Math.min(bottom, fy);
     }
     if (bottom - top < 24) { bottom = top + 24; }   // 머리글/바닥글이 본문을 다 먹지 않도록
+    if (track) Object.assign(page, { hk: first ? 'first_page_header' : even ? 'even_page_header' : 'header', hfAt, tb: [top, bottom], fld: !!((hdr && hdr.field) || (ftr && ftr.field)) });
     Object.assign(flow, { x0: geo.ml, width: geo.textW, y: top, top, bottom, items, paginated: true });
     cur = { sec, geo, page, top, bottom };
     return true;
@@ -198,7 +200,7 @@ export function layoutDocument(ir, measure, opts = {}) {
           const type = n.type === 'footnote' ? 'footnote_ref' : 'endnote_ref';
           const num = notes.peek(type, n.id) ?? n.id;
           const paras = (n.content ?? []).map((p, i) => (i === 0 && p.type === 'paragraph'
-            ? { ...p, content: [{ type: 'text', text: `${num} `, vertical_align: 'superscript', font_size_half_pt: 22 }, ...(p.content ?? [])] } : p));
+            ? { ...p, content: [{ type: 'text', text: `${num} `, vertical_align: 'superscript', font_size_half_pt: 22, virt: true }, ...(p.content ?? [])] } : p));
           return paras;
         });
         placeBlocks(blocks, flow, { ...ctx, notesOut: [] });
@@ -305,7 +307,33 @@ export function layoutDocument(ir, measure, opts = {}) {
       for (const pg of changedPages) pg.lns = undefined;
       return { from: k, removed, added, changed, pageCount: pages.length };
     };
-    return { relayout, pages };
+    /** 머리글·바닥글만 바뀐 뒤(4-2-5): 높이가 그대로면 본문은 두고 쪽마다 머리글·바닥글 항목만 바꾼다. 높이가 바뀌거나 쪽 번호 필드가 있으면 null. */
+    const relayoutHf = () => {
+      if (truncated) return null;
+      hfCache.clear();
+      const next = [];
+      for (const pg of pages) {
+        const sec = secOf.get(pg), geo = geoFor(sec);
+        if (pg.fld || !pg.tb) return null;
+        const hdr = hfLayout(sec, pg.hk, geo, pg), ftr = hfLayout(sec, 'footer', geo, pg);
+        if ((hdr && hdr.field) || (ftr && ftr.field)) return null;
+        let top = geo.mt, bottom = geo.H - geo.mb;
+        const hf = [];
+        if (hdr) { for (const it of hdr.items) hf.push({ ...shift(it, geo.ml, geo.hd), hf: true }); top = Math.max(top, geo.hd + hdr.h); }
+        if (ftr) { const fy = geo.H - geo.fd - ftr.h; for (const it of ftr.items) hf.push({ ...shift(it, geo.ml, fy), hf: true }); bottom = Math.min(bottom, fy); }
+        if (bottom - top < 24) bottom = top + 24;
+        if (top !== pg.tb[0] || bottom !== pg.tb[1]) return null;
+        next.push(hf);
+      }
+      const changed = [];
+      pages.forEach((pg, i) => {
+        const items = pg.items, keep = items.slice(0, pg.hfAt).filter((it) => !it.hf), rest = items.slice(pg.hfAt).filter((it) => !it.hf);
+        items.length = 0; items.push(...keep, ...next[i], ...rest);
+        pg.lns = undefined; changed.push(i);
+      });
+      return { from: 0, removed: 0, added: 0, changed, pageCount: pages.length };
+    };
+    return { relayout, relayoutHf, pages };
   }
 }
 

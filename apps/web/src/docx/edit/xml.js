@@ -22,7 +22,8 @@ const norm = (name, px) => (px === 'w' ? name : px === '' ? (name.includes(':') 
 
 // 문단 직속·하이퍼링크 안에 있어도 되는 요소와, 런 안에 있어도 되는 요소(이 밖의 것이 든 문단은 읽기 전용)
 export const RUN_TEXT = new Set(['w:t', 'w:tab', 'w:br', 'w:cr', 'w:noBreakHyphen']);
-export const RUN_MARK = new Set(['w:lastRenderedPageBreak', 'w:softHyphen', 'w:commentReference']);   // 글이 아닌 표지(보존만)
+// 글이 아닌 표지(보존만). 각주·미주 참조(본문)와 각주·미주 번호 표지(각주 부품의 첫 문단)는 IR에서 글이 아니어서(번호는 조판이 단다) 같은 표지로 다룬다(4-2-5).
+export const RUN_MARK = new Set(['w:lastRenderedPageBreak', 'w:softHyphen', 'w:commentReference', 'w:footnoteReference', 'w:endnoteReference', 'w:footnoteRef', 'w:endnoteRef']);
 export const RUN_OK = new Set(['w:rPr', ...RUN_TEXT, ...RUN_MARK]);
 export const PARA_OK = new Set(['w:pPr', 'w:r', 'w:hyperlink', 'w:bookmarkStart', 'w:bookmarkEnd', 'w:proofErr', 'w:commentRangeStart', 'w:commentRangeEnd', 'w:permStart', 'w:permEnd']);
 

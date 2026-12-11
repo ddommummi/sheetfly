@@ -44,14 +44,34 @@ export const fieldComplexPaired = (instr, cached = '1') => `<w:r><w:fldChar w:fl
 export const run = (text) => `<w:r><w:t xml:space="preserve">${esc(text)}</w:t></w:r>`;
 export const footerPara = (inner) => `<w:p><w:pPr><w:jc w:val="center"/></w:pPr>${inner}</w:p>`;
 
-export function makeDocx(body, { sect = '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708"/></w:sectPr>', footer = null } = {}) {
-  if (footer) sect = sect.replace('<w:sectPr>', '<w:sectPr><w:footerReference w:type="default" r:id="rId2"/>');
+/** 각주·미주 부품 XML: notes[i]는 id i+1인 각주의 문단들(XML). 첫 문단 앞에 번호 표지(footnoteRef)를 단다(Word가 쓰는 모양). */
+const notesXml = (kind, notes) => {
+  const K = kind === 'footnote' ? 'footnote' : 'endnote', tag = `w:${K}s`;
+  const sep = `<w:${K} w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:${K}><w:${K} w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:${K}>`;
+  const body = notes.map((paras, i) => `<w:${K} w:id="${i + 1}">${paras.map((x, j) => (j === 0 ? x.replace(/^<w:p>(<w:pPr>.*?<\/w:pPr>)?/, (m0) => `${m0}<w:r><w:${K}Ref/></w:r>`) : x)).join('')}</w:${K}>`).join('');
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><${tag} ${NS}>${sep}${body}</${tag}>`;
+};
+/** 본문의 각주·미주 참조(런) */
+export const noteRef = (id, kind = 'footnote') => `<w:r><w:${kind}Reference w:id="${id}"/></w:r>`;
+
+/**
+ * 본문 XML(body)만 주면 열리는 DOCX를 만든다.
+ * header·footer: 기본 머리글·바닥글 부품의 문단 XML, footnotes·endnotes: 각주·미주(각각 문단 XML 배열)의 배열. 본문 안 구역 나누기(<w:sectPr>)에도 같은 머리글·바닥글 참조를 단다.
+ */
+export function makeDocx(body, { sect = '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708"/></w:sectPr>', footer = null, header = null, footnotes = null, endnotes = null } = {}) {
+  const refs = `${header !== null ? '<w:headerReference w:type="default" r:id="rId3"/>' : ''}${footer !== null ? '<w:footerReference w:type="default" r:id="rId2"/>' : ''}`;
+  if (refs) { sect = sect.replace('<w:sectPr>', `<w:sectPr>${refs}`); body = body.replace(/<w:sectPr>/g, `<w:sectPr>${refs}`); }
+  const ct = (name, type) => `<Override PartName="/word/${name}" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.${type}+xml"/>`;
+  const rel = (id, type, target) => `<Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${type}" Target="${target}"/>`;
   return zip([
-    ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>' + (footer ? '<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>' : '') + '</Types>'],
+    ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>' + (footer !== null ? ct('footer1.xml', 'footer') : '') + (header !== null ? ct('header1.xml', 'header') : '') + (footnotes ? ct('footnotes.xml', 'footnotes') : '') + (endnotes ? ct('endnotes.xml', 'endnotes') : '') + '</Types>'],
     ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'],
-    ['word/_rels/document.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' + (footer ? '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>' : '') + '</Relationships>'],
+    ['word/_rels/document.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' + (footer !== null ? rel('rId2', 'footer', 'footer1.xml') : '') + (header !== null ? rel('rId3', 'header', 'header1.xml') : '') + (footnotes ? rel('rId4', 'footnotes', 'footnotes.xml') : '') + (endnotes ? rel('rId5', 'endnotes', 'endnotes.xml') : '') + '</Relationships>'],
     ['word/styles.xml', STYLES],
-    ...(footer ? [['word/footer1.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:ftr ${NS}>${footer}</w:ftr>`]] : []),
+    ...(footer !== null ? [['word/footer1.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:ftr ${NS}>${footer}</w:ftr>`]] : []),
+    ...(header !== null ? [['word/header1.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:hdr ${NS}>${header}</w:hdr>`]] : []),
+    ...(footnotes ? [['word/footnotes.xml', notesXml('footnote', footnotes)]] : []),
+    ...(endnotes ? [['word/endnotes.xml', notesXml('endnote', endnotes)]] : []),
     ['word/document.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ${NS}><w:body>${body}${sect}</w:body></w:document>`],
   ]);
 }

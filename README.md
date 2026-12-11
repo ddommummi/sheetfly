@@ -6,7 +6,10 @@
 
 ## 상태
 
-**1단계(저장소 구성·측정·감사) 완료, 2단계(웹 뷰어 MVP: HWP/HWPX 읽기 전용) 구현·검증 완료, 3단계(DOCX 뷰어) 진행 중: DOCX·RTF·DOC·XLSX·XLS·PPTX·PPT 열기·쪽 단위 보기 구현(자체 조판 엔진, 정확도·한계는 `docs/phase3/report.md`, RTF·DOC는 `docs/decisions.md` D-035, XLSX·PPTX는 D-038).** 아직 공개 배포는 하지 않았다. **4단계(편집, 웹) 중 4-1(HWP/HWPX 편집: 글·서식·표·그림·도형·수식·쪽 설정·머리글·각주·링크·찾아 바꾸기·새 문서·다른 이름으로 저장 등 rhwp 편집 API 대부분)을 구현했다(`docs/phase4/report.md`, D-042·D-044).** 다음은 4-2(DOCX) 설계서 → … → Windows 앱 → 모바일 → PDF 순이다(`docs/roadmap.md`, D-040).
+**1단계(저장소 구성·측정·감사)와 2단계(웹 뷰어 MVP: HWP/HWPX 읽기)는 완료, 3단계(DOCX·DOC·RTF·XLSX·XLS·PPTX·PPT 열기·쪽 단위 보기, 자체 조판 엔진)는 구현 완료**(정확도·한계는 `docs/phase3/report.md`, RTF·DOC는 `docs/decisions.md` D-035, XLSX·PPTX는 D-038). 모든 형식에서 **인쇄**가 된다(D-056). 아직 공개 배포는 하지 않았다.
+
+**4단계(편집, 웹)**: 4-1 HWP/HWPX 편집(글·서식·표·그림·도형·수식·쪽 설정·머리글·각주·링크·찾아 바꾸기·새 문서·다른 이름으로 저장 등 rhwp 편집 API 대부분, `docs/phase4/report.md`)을 마쳤고, 4-2 DOCX 편집은 **글 입력·한글 조합·붙여넣기·되돌리기·글자/문단 서식·찾아 바꾸기·머리글·바닥글·각주·미주·빈 표 칸**까지 됐다(`docs/phase4/report-docx.md`, D-053·D-054·D-057). 다음은 4-2-6(DOCX 정리) 뒤 **4-3 PDF**(뷰어 → 주석·폼 → 페이지 조작 → 콘텐츠 편집, 설계서 `docs/phase4/design-pdf.md`), 그다음 4-4 XLSX·4-5 PPTX 편집 → Windows 앱 → 모바일 순이다(`docs/roadmap.md`, D-040·D-058).
+
 측정값과 결정은 [`docs/phase1/report.md`](docs/phase1/report.md), [`docs/phase2/report.md`](docs/phase2/report.md), [`docs/decisions.md`](docs/decisions.md)에 있다.
 
 ## 저장소 구성
@@ -36,7 +39,7 @@ npm run build:wasm   # rhwp를 WASM으로 빌드한다 (약 15분). 필요: rust
 npm run dev          # 빌드 후 http://127.0.0.1:8787 (배포와 같은 _headers/CSP 적용)
 npm run test:e2e     # Chromium E2E (먼저 npm run build)
 npm run test:corpus  # 샘플 코퍼스 크래시 시험
-npm run budget       # 용량 예산 검사
+npm run budget       # 묶음 크기 보고 (상한 없음, D-055)
 ```
 
 문서는 브라우저 안(Web Worker + WASM)에서만 처리되고 서버로 전송되지 않는다. 배포는 Cloudflare Workers Static Assets(assets-only)를 쓰며 설정은 `apps/web/wrangler.jsonc`에 있다. GitHub 연동 배포 절차는 [`docs/deploy-cloudflare.md`](docs/deploy-cloudflare.md).

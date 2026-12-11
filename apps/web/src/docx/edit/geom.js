@@ -79,7 +79,7 @@ function extent(ln) {
 
 export class Geometry {
   /** @param {() => object[]} pages 쪽 목록(조판이 다시 만들면 달라질 수 있어 함수로 받는다) @param measure 글자 폭 측정기 */
-  constructor(pages, measure) { this.pages = pages; this.measure = measure; this.by = null; }
+  constructor(pages, measure) { this.pages = pages; this.measure = measure; this.by = null; this.pg = -1; }
   /** 쪽 줄 기록이 바뀐 뒤 호출. */
   invalidate() { this.by = null; }
 
@@ -92,13 +92,22 @@ export class Geometry {
   }
   /** pid 문단의 줄 목록(위에서 아래로). 없으면 undefined. */
   linesOf(pid) { return this.#index().get(pid); }
+  /**
+   * 질의에 쓸 줄: 머리글·바닥글은 쪽마다 같은 문단이 되풀이되므로(줄 기록 hf) 지금 편집 중인 쪽(this.pg)의 줄만, 그 쪽에 없으면 처음 나오는 쪽의 줄만 쓴다(4-2-5).
+   */
+  #scoped(pid) {
+    const L = this.linesOf(pid);
+    if (!L || !L[0].ln.hf || L.every((t) => t.pi === L[0].pi)) return L;
+    const on = L.filter((t) => t.pi === this.pg);
+    return on.length ? on : L.filter((t) => t.pi === L[0].pi);
+  }
   has(pid) { return this.#index().has(pid); }
 
   #rect(pi, ln, o) { return { page: pi, x: ln.x + xAt(ln, o, this.measure), y: ln.y, h: ln.h }; }
 
   /** 위치 o(aff)가 놓이는 줄. */
   #lineFor(pid, o, aff) {
-    const L = this.linesOf(pid);
+    const L = this.#scoped(pid);
     if (!L) return null;
     const hit = [];
     for (const it of L) { const { a, e } = bounds(it.ln); if (o >= a && o <= e) hit.push(it); }
@@ -109,11 +118,12 @@ export class Geometry {
   /** 위치의 캐럿 사각형 { page, x, y, h }. 문단에 줄이 없으면 null. */
   caret(pid, o, aff = 0) { const t = this.#lineFor(pid, o, aff); return t ? this.#rect(t.pi, t.ln, o) : null; }
 
-  /** 쪽 좌표 (x, y) → 가장 가까운 줄의 글 위치 { pid, o, aff } (줄이 하나도 없으면 null). */
-  hit(pi, x, y) {
+  /** 쪽 좌표 (x, y) → 가장 가까운 줄의 글 위치 { pid, o, aff } (줄이 하나도 없으면 null). accept(ln)이 있으면 그 줄만 본다(본문·머리글·각주 영역 가리기). */
+  hit(pi, x, y, accept = null) {
     const lines = this.pageLines(pi);
     let best = null, bs = Infinity;
     for (const ln of lines) {
+      if (accept && !accept(ln)) continue;
       const dy = y < ln.y ? ln.y - y : y > ln.y + ln.h ? y - (ln.y + ln.h) : 0;
       const [x0, x1] = extent(ln), dx = x < x0 ? x0 - x : x > x1 ? x - x1 : 0;
       const sc = dy * 1e4 + dx;
@@ -138,7 +148,7 @@ export class Geometry {
   }
 
   /** 위·아래 이동: 지금 줄에서 위(-1)·아래(1)의 가장 가까운 줄에서 px 쪽 위치. */
-  vertical(pid, o, aff, dir, px) {
+  vertical(pid, o, aff, dir, px, accept = null) {
     const t = this.#lineFor(pid, o, aff);
     if (!t) return null;
     const cur = this.#rect(t.pi, t.ln, o);
@@ -147,7 +157,7 @@ export class Geometry {
       let best = null, bs = Infinity;
       for (const ln of this.pageLines(pi)) {
         const d = dir < 0 ? t.ln.y - ln.y : ln.y - t.ln.y;
-        if (!filter(ln, d)) continue;
+        if (!filter(ln, d) || (accept && !accept(ln))) continue;
         const [x0, x1] = extent(ln), dx = x < x0 ? x0 - x : x > x1 ? x - x1 : 0;
         const sc = (dx > 0.5 ? 1e6 : 0) + Math.abs(d) * 10 + dx;   // 가로로 겹치는 줄 먼저, 그다음 가까운 줄
         if (sc < bs) { bs = sc; best = ln; }
@@ -155,19 +165,19 @@ export class Geometry {
       return best;
     };
     let ln = pick(t.pi, (l, d) => d > 0.5), pi = t.pi;
-    if (!ln) {   // 쪽을 넘어간다
+    if (!ln && !t.ln.hf) {   // 쪽을 넘어간다(머리글·바닥글은 쪽마다 되풀이되므로 넘지 않는다)
       const pages = this.pages();
       for (let q = t.pi + dir; q >= 0 && q < pages.length && !ln; q += dir) {
         const ls = this.pageLines(q);
         if (!ls.length) continue;
-        pi = q;
         let best = null, bs = Infinity;
         for (const l of ls) {
+          if (accept && !accept(l)) continue;
           const edge = dir < 0 ? -(l.y + l.h) : l.y, [x0, x1] = extent(l), dx = x < x0 ? x0 - x : x > x1 ? x - x1 : 0;
           const sc = edge * 10 + (dx > 0.5 ? 1e6 : 0) + dx;
           if (sc < bs) { bs = sc; best = l; }
         }
-        ln = best;
+        if (best) { ln = best; pi = q; }
       }
     }
     if (!ln) return null;
@@ -177,7 +187,7 @@ export class Geometry {
 
   /** 선택 영역의 줄별 사각형. lo..hi는 pid 문단 안 범위(hi가 Infinity면 문단 끝까지), pastEnd면 문단 끝의 줄바꿈도 포함. */
   rects(pid, lo, hi, pastEnd) {
-    const L = this.linesOf(pid), out = [];
+    const L = this.#scoped(pid), out = [];
     if (!L) return out;
     for (const { pi, ln } of L) {
       const { a, e } = bounds(ln);

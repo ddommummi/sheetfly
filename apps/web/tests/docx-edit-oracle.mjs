@@ -20,8 +20,10 @@ export async function checkDocx(bytes, rand, OPS = 10, V = false) {
   const stats = m.stats();
   const origBlocks = flattenIr(full);
   const blockToOrig = new Map(); for (let p = 0; p < m.paragraphCount; p++) { const b = m.blockOf(p); if (b >= 0) blockToOrig.set(b, m.paras[p].orig); }
-  const mk = (text, from) => ({ text, orig: from.orig, ghost: from.ghost, anchor: from.anchor });
+  const mk = (text, from) => ({ text, orig: from.orig, ghost: from.ghost, anchor: from.anchor, cell: from.cell });
   const S = Array.from({ length: m.paragraphCount }, (_, p) => ({ text: m.text(p), orig: m.paras[p].orig, ghost: !!m.paras[p].ghost, anchor: m.paras[p].ghostAnchor }));
+  // 빈 표 칸의 유령 문단(4-2-5)은 앞 문단이 아니라 IR 표 칸에 매인다: 그 칸의 (표, 행, 열)을 찾아 둔다.
+  S.forEach((s, p) => { const c = m.paras[p].ghostCell; if (!c) return; for (const b of origBlocks) for (const e of b.cell ?? []) { const r = e.table.rows?.findIndex((row) => row.cells?.includes(c)) ?? -1; if (r >= 0) { s.cell = { table: e.table, r, c: e.table.rows[r].cells.indexOf(c) }; return; } } });
   const candidates = () => { const c = []; for (let p = 0; p < m.paragraphCount; p++) if (S[p].text && m.canEdit(p)) c.push(p); return c; };
   const ghosts = () => { const c = []; for (let p = 0; p < m.paragraphCount; p++) if (S[p].ghost && !S[p].text && m.canEdit(p)) c.push(p); return c; };
   let applied = 0;
@@ -53,13 +55,27 @@ export async function checkDocx(bytes, rand, OPS = 10, V = false) {
     const expected = [];
     const ghostText = (anchor) => { for (const s of S) if (s.ghost && s.anchor === anchor && s.text) expected.push(s.text); };
     ghostText(-1);
+    // 칸 유령: 같은 표에서 뒤 칸(행 우선)의 블록이나 표 뒤 블록을 처음 만나기 전에 넣는다
+    const cellGhosts = S.filter((s) => s.ghost && s.cell && s.anchor === undefined), done = new Set();
+    let inTable = new Set();
+    const flushCells = (b) => {
+      for (const g of cellGhosts) {
+        if (done.has(g)) continue;
+        const e = (b?.cell ?? []).find((x) => x.table === g.cell.table);
+        const later = b === null || (e ? e.r > g.cell.r || (e.r === g.cell.r && e.c > g.cell.c) : inTable.has(g.cell.table));
+        if (later) { done.add(g); if (g.text) expected.push(g.text); }
+      }
+      for (const x of b?.cell ?? []) inTable.add(x.table);
+    };
     origBlocks.forEach((b, i) => {
+      flushCells(b);
       if (b.text === null) return;
       if (!blockToOrig.has(i)) { if (b.text) expected.push(b.text); return; }
       const orig = blockToOrig.get(i);
       for (const s of S) if (s.orig === orig && !s.ghost && s.text) expected.push(s.text);
       ghostText(orig);
     });
+    flushCells(null);
     const after = flattenIr(irOf(out)).filter((b) => b.text).map((b) => b.text);
     if (V) { console.log('  S:', JSON.stringify(S.map((x) => [x.orig, x.text.slice(0, 20)]))); console.log('  expected', JSON.stringify(expected.map((x) => x.slice(0, 25)))); console.log('  after   ', JSON.stringify(after.map((x) => x.slice(0, 25)))); }
     if (after.length !== expected.length || after.some((t, j) => t !== expected[j])) {

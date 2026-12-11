@@ -35,7 +35,7 @@ const T = {
   discardBody: '이 문서를 닫으면 저장하지 않은 변경 내용이 사라집니다.',
   slowTitle: '이 문서는 편집이 매우 느릴 수 있습니다', slowBody: (s) => `문서를 여는 데만 ${s}초가 걸렸습니다. 편집은 글자를 칠 때마다 문서를 다시 계산하므로 한 글자에 그만큼 걸릴 수 있습니다.`,
   keepEditing: '그래도 편집', cancelEdit: '편집 취소',
-  zones: { h: '머리글', f: '바닥글', n: '각주' }, zoneNote: (z) => `${z} 편집 중 — Esc를 누르면 본문으로 돌아갑니다`,
+  zones: { h: '머리글', f: '바닥글', n: '각주', e: '미주' }, zoneNote: (z) => `${z} 편집 중 — Esc를 누르면 본문으로 돌아갑니다`,
   zoneEnter: (z) => `${z}을(를) 편집합니다. Esc로 본문으로 돌아갑니다.`, zoneBlocked: '머리글·바닥글·각주 안에서는 쓸 수 없는 기능입니다. Esc로 본문으로 돌아가세요.',
   zoneNoChar: '각주 안에서는 글자 서식을 바꿀 수 없습니다(문단 서식만 가능).',
   docxScope: '글·서식 고치기 — 표 구조·그림은 그대로 저장됩니다',
@@ -533,13 +533,25 @@ export class Editor {
     if (nav) { e.preventDefault(); this.#move(nav, e.shiftKey); return; }
     if (k === 'Backspace' || k === 'Delete') { e.preventDefault(); this.#delete(k === 'Backspace' ? 'back' : 'fwd'); return; }
     if (k === 'Enter') { e.preventDefault(); this.#enter(); return; }
-    if (k === 'Tab') { e.preventDefault(); this.#type('\t'); return; }
+    if (k === 'Tab') { e.preventDefault(); if (this.kind === 'docx') this.#cellTab(e.shiftKey); else this.#type('\t'); return; }
     if (k === 'Escape') {
       if (this.#hasSel()) this.#set(this.pos, this.rect, {});
       else if (this.pos?.hf) this.#enqueue(async () => { this.#flushGroup(); this.pending = {}; await this.#revalidate(this.bodyPos ?? { s: this.pos.s, p: 0, o: 0, path: null }); });
       return;
     }
     this.keyHandled = false;
+  }
+  /** DOCX: 표 안에서 Tab·Shift+Tab은 다음·앞 칸 글을 고른다(Word와 같다). 표 밖이면 탭 글자를 넣는다. */
+  #cellTab(back) {
+    return this.#enqueue(async () => {
+      if (!this.pos) return;
+      const r = await this.#req('move', { pos: this.pos, kind: back ? 'prevcell' : 'nextcell' });
+      if (r.table === false) { this.#type('\t'); return; }
+      if (!r.a || !r.b) return;   // 마지막·첫 칸
+      this.#flushGroup(); this.pending = {};
+      if (same(r.a, r.b)) this.#set(r.b, r.rect, {});
+      else { this.anchor = r.a; this.#set(r.b, r.rect, { extend: true }); }
+    });
   }
   #onBeforeInput(e) {
     if (!this.active) return;
