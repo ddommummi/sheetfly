@@ -97,7 +97,8 @@ async function openFile(file, password, fresh = false) {
     docKind = kind; docMeta = { ...(res.meta ?? {}), openMs }; docFresh = fresh;
     // 편집은 HWP/HWPX(암호 문서 제외, docs/phase4/design.md 5절)와 DOCX(docs/phase4/design-docx.md),
     // PDF 주석·폼(docs/phase4/design-pdf.md 4-3-2, 암호 문서도 된다). 구형·RTF·XLSX·PPTX는 읽기 전용이다.
-    const editable = (kind === 'hwp' && !docMeta.encrypted) || kind === 'docx' || kind === 'pdf';
+    // XLSX 칸 편집(docs/phase4/design-xlsx.md): 엔진이 OOXML 통합 문서로 연 것만(구형 .xls·암호 문서는 읽기 전용)
+    const editable = (kind === 'hwp' && !docMeta.encrypted) || kind === 'docx' || kind === 'pdf' || !!docMeta.sheetEdit;
     $('edit-btn').hidden = !editable; $('edit-btn').setAttribute('aria-pressed', 'false'); $('edit-bar').hidden = true;
     closeSearch();
     $('pages').hidden = false;
@@ -364,6 +365,7 @@ window.addEventListener('keydown', (e) => {
   const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName ?? '');
   if (mod && e.key.toLowerCase() === 'o') { e.preventDefault(); fileInput.click(); return; }
   if (!viewer.pageCount) return;
+  if (body.dataset.editing === 'xlsx' && (mod || !typing)) return;   // 격자 편집 중에는 찾기·확대·쪽 이동이 숨은 쪽 보기에 걸리지 않게 한다
   if (mod && e.key.toLowerCase() === 'p') { e.preventDefault(); printDocument(); return; }
   if (mod && e.key.toLowerCase() === 'f') { e.preventDefault(); openSearch(); return; }
   if (mod && (e.key === '+' || e.key === '=')) { e.preventDefault(); stepZoom(1); return; }
@@ -392,7 +394,8 @@ for (const id of ['new-btn', 'new-btn-empty']) $(id)?.addEventListener('click', 
 
 // ── 편집 (지연 로딩) ─────────────────────────────────────────────────
 async function toggleEdit() {
-  if (!docWorker || (docKind !== 'hwp' && docKind !== 'docx' && docKind !== 'pdf')) return;
+  const isXlsx = !!docMeta.sheetEdit;
+  if (!docWorker || (docKind !== 'hwp' && docKind !== 'docx' && docKind !== 'pdf' && !isXlsx)) return;
   const isDocx = docKind === 'docx', isPdf = docKind === 'pdf';
   const btn = $('edit-btn');
   if (editor?.active) { editor.stop(); btn.setAttribute('aria-pressed', 'false'); stage.focus({ preventScroll: true }); return; }
@@ -409,6 +412,17 @@ async function toggleEdit() {
         onDirty: (d) => { if (d) body.dataset.dirty = '1'; else delete body.dataset.dirty; },
         onPages: () => closeSearch(),   // 쪽이 바뀌면 찾기 결과의 쪽 번호가 맞지 않는다
       });
+    }
+    if (!editor && isXlsx) {
+      // XLSX 격자 편집(4-4): 표 상태는 DOCX 엔진 Worker 안에 있고, 격자 화면만 따로 받는다.
+      // 수식 계산기(GridCraft WASM, 약 1MB)는 수식이 있을 때만 Worker가 뒤에서 받는다(D-067)
+      const init = await docWorker.request('editInit', { url: meta('sheetfly-xlsx-edit'), calcWasmUrl: meta('sheetfly-xlsx-calc-wasm') });
+      const mod = await import(/* 편집기는 눌렀을 때만 받는다 */ meta('sheetfly-xlsx-editor'));
+      editor = mod.createEditor({
+        viewer, stage, worker: docWorker, bar: $('edit-bar'), fileName: docName, meta: docMeta, status, init,
+        onDirty: (d) => { if (d) body.dataset.dirty = '1'; else delete body.dataset.dirty; },
+      });
+      closeSearch();
     }
     if (!editor) {
       const init = await docWorker.request('editInit', { url: meta(isDocx ? 'sheetfly-docx-edit' : 'sheetfly-hwp-edit') });

@@ -41,6 +41,15 @@ This product includes software from:
   in edited PDFs are renamed "SheetflyKR" (no Reserved Font Name) and keep the copyright and OFL notice in their name table.
   Full license text: licenses/NanumGothic-OFL.txt; THIRD_PARTY_LICENSES section 9.
 
+- GridCraft and craft-libs — Copyright (c) 2026 ArtCraft Team and the GridCraft / craft-libs contributors —
+  MIT OR Apache-2.0 (used under the MIT License)
+  https://github.com/storytold/gridcraft (commit fc9fd456b70041e7beced6d295085b83349c3ea3, tag v0.20.0)
+  https://github.com/storytold/craft-libs (commit 8fa4db64a9bb943520259ea95331a303ba788f21)
+  Built unmodified from pinned git commits (crates/xlsx-calc) into a WebAssembly formula calculator for XLSX editing,
+  loaded only when editing a spreadsheet with formulas. Sheetfly is not affiliated with or endorsed by the ArtCraft Team.
+  Full license texts and upstream NOTICE files: licenses/gridcraft-*.txt, licenses/craft-libs-*.txt;
+  the crates it is built from: THIRD_PARTY_LICENSES sections 10-11.
+
 - svg2pdf (vendored inside rhwp at third_party/rhwp/vendor/svg2pdf, with rhwp patches) — MIT OR Apache-2.0
   Full license texts: licenses/svg2pdf-LICENSE-MIT.txt, licenses/svg2pdf-LICENSE-APACHE.txt,
   licenses/svg2pdf-NOTICE.txt (verbatim copies of the upstream files)

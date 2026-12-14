@@ -3,6 +3,7 @@
 //   dist/assets/{main,worker,theme}-<hash>.js, styles-<hash>.css, rhwp_bg-<hash>.wasm
 //   dist/assets/pdfworker-<hash>.js, pdfeditor-<hash>.js(4-3-2), dist/assets/pdfdata-<hash>/{cmaps,standard_fonts,wasm,iccs}/  ← PDF(4-3-1, 지연 로딩)
 //   dist/assets/pdfpages-<hash>.js, pdfedit-<hash>.wasm  ← PDF 쪽 정리(4-3-3, PDFium, 쪽 정리를 적용할 때만)
+//   dist/assets/xlsxedit-<hash>.js, xlsxeditor-<hash>.js, xlsxcalc-<hash>.wasm  ← XLSX 칸 편집(4-4, 편집을 켤 때만; 계산기는 수식이 있을 때만)
 //   dist/{LICENSE,NOTICE,THIRD_PARTY_LICENSES}.txt  ← 최소화로 소스 주석이 사라지므로 별도 파일로 제공 (PRD 8.3)
 import { build } from 'esbuild';
 import { pdfDataFiles, pdfjsDir } from './pdf-data.mjs';
@@ -18,7 +19,7 @@ const dist = join(web, 'dist');
 const wasmDir = join(web, 'src/wasm');
 const require = createRequire(join(web, 'package.json'));
 
-for (const [f, script] of [['rhwp.js', 'build-wasm.sh'], ['rhwp_bg.wasm', 'build-wasm.sh'], ['fmt_docx.js', 'build-docx-wasm.sh'], ['fmt_docx_bg.wasm', 'build-docx-wasm.sh']]) {
+for (const [f, script] of [['rhwp.js', 'build-wasm.sh'], ['rhwp_bg.wasm', 'build-wasm.sh'], ['fmt_docx.js', 'build-docx-wasm.sh'], ['fmt_docx_bg.wasm', 'build-docx-wasm.sh'], ['xlsx_calc.js', 'build-xlsx-calc-wasm.sh'], ['xlsx_calc_bg.wasm', 'build-xlsx-calc-wasm.sh']]) {
   if (!existsSync(join(wasmDir, f))) {
     console.error(`src/wasm/${f}가 없다. 먼저 scripts/${script}를 실행하라 (npm run build:wasm).`);
     process.exit(1);
@@ -38,6 +39,8 @@ const result = await build({
     docxedit: join(web, 'src/docx-edit.js'),   // DOCX 편집(지연 로딩): 편집을 시작할 때만 받는다
     pdfworker: join(web, 'src/pdf-worker.js'), // PDF 엔진(pdf.js, 지연 로딩): PDF를 열 때만 받는다
     pdfeditor: join(web, 'src/pdf-editor.js'), // PDF 주석·폼 편집 화면(4-3-2, 지연 로딩): PDF에서 편집을 누를 때만 받는다
+    xlsxedit: join(web, 'src/xlsx-edit.js'),     // XLSX 칸 편집 계층(4-4, Worker 쪽, 지연 로딩): 편집을 켤 때만 받는다
+    xlsxeditor: join(web, 'src/xlsx-editor.js'), // XLSX 격자 편집 화면(4-4, 지연 로딩)
     pdfpages: join(web, 'src/pdf/pages.js'),   // PDF 쪽 정리 엔진 붙임(4-3-3, PDFium, 지연 로딩): 쪽 정리를 적용할 때만 받는다
     theme: join(web, 'src/theme.js'),
     styles: join(web, 'src/styles.css'),
@@ -73,6 +76,12 @@ const docxName = `docx-${createHash('sha256').update(docxBytes).digest('hex').sl
 writeFileSync(join(dist, 'assets', docxName), docxBytes);
 out.docxwasm = `/assets/${docxName}`;
 
+// XLSX 수식 계산기(GridCraft 고정 커밋, crates/xlsx-calc, D-067). 수식이 있는 문서에서 편집을 켰을 때만 Worker가 받는다.
+const calcBytes = readFileSync(join(wasmDir, 'xlsx_calc_bg.wasm'));
+const calcName = `xlsxcalc-${createHash('sha256').update(calcBytes).digest('hex').slice(0, 10)}.wasm`;
+writeFileSync(join(dist, 'assets', calcName), calcBytes);
+out.xlsxcalcwasm = `/assets/${calcName}`;
+
 // PDF 자료(pdf.js가 필요할 때만 받는다). 무엇을 넣고 빼는지는 scripts/pdf-data.mjs.
 // 폴더 이름에 내용 해시를 붙여 장기 캐시(/assets/*)를 그대로 쓴다. 업스트림 이름은 파일명에 쓰지 않는다(PRD 8.8).
 const pdfFiles = pdfDataFiles();
@@ -107,7 +116,7 @@ try {
 const fill = (s) => s
   .replaceAll('%MAIN%', out.main).replaceAll('%WORKER%', out.worker).replaceAll('%THEME%', out.theme)
   .replaceAll('%CSS%', out.styles).replaceAll('%WASM%', out.wasm)
-  .replaceAll('%EDITOR%', out.editor).replaceAll('%HWP_EDIT%', out.hwpedit).replaceAll('%DOCX_EDIT%', out.docxedit).replaceAll('%DOCX_WORKER%', out.docxworker).replaceAll('%DOCX_WASM%', out.docxwasm).replaceAll('%PDF_WORKER%', out.pdfworker).replaceAll('%PDF_DATA%', out.pdfdata).replaceAll('%PDF_EDITOR%', out.pdfeditor).replaceAll('%PDF_PAGES%', out.pdfpages).replaceAll('%PDF_PAGES_WASM%', out.pdfpageswasm).replaceAll('%PDF_FONT%', out.pdffont).replaceAll('%BUILD_INFO%', buildInfo);
+  .replaceAll('%EDITOR%', out.editor).replaceAll('%HWP_EDIT%', out.hwpedit).replaceAll('%DOCX_EDIT%', out.docxedit).replaceAll('%DOCX_WORKER%', out.docxworker).replaceAll('%DOCX_WASM%', out.docxwasm).replaceAll('%PDF_WORKER%', out.pdfworker).replaceAll('%PDF_DATA%', out.pdfdata).replaceAll('%PDF_EDITOR%', out.pdfeditor).replaceAll('%PDF_PAGES%', out.pdfpages).replaceAll('%PDF_PAGES_WASM%', out.pdfpageswasm).replaceAll('%PDF_FONT%', out.pdffont).replaceAll('%XLSX_EDIT%', out.xlsxedit).replaceAll('%XLSX_EDITOR%', out.xlsxeditor).replaceAll('%XLSX_CALC_WASM%', out.xlsxcalcwasm).replaceAll('%BUILD_INFO%', buildInfo);
 for (const f of ['index.html', 'licenses.html', '404.html']) {
   writeFileSync(join(dist, f), fill(readFileSync(join(web, f), 'utf8')));
 }

@@ -295,3 +295,36 @@ body[data-dirty] .file-name::after { content: " ●"; color: var(--accent); }
   .print-page:last-child { break-after: auto; }
   .print-page > img { display: block; width: 100%; height: 100%; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
+
+/* XLSX 격자 편집(4-4): 편집을 켜면 쪽 보기(#stage) 자리에 격자가 들어선다 */
+body[data-editing="xlsx"] #stage, body[data-editing="xlsx"] #searchbar { display: none; }
+.xg { grid-row: 4; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-height: 0; background: var(--surface); --xg-bg: #fff; --xg-line: #e1e3e8; --xg-hdr: var(--surface-2); color-scheme: light; }
+.xg[hidden] { display: none; }
+.xg-formula { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-bottom: 1px solid var(--border); background: var(--surface); }
+.xg-name { width: 96px; font: 13px/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace; padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2); color: var(--text); }
+.xg-fx-label { color: var(--muted); font-style: italic; font-size: 13px; }
+.xg-fx { flex: 1; min-width: 0; font: 13px/1.4 system-ui, sans-serif; padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2); color: var(--text); }
+.xg-fx:focus, .xg-name:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.xg-view { position: relative; overflow: hidden; background: var(--xg-bg); color: #111; font: 15px/1.2 Calibri, "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif; }
+.xg-scroll { position: absolute; inset: 0; overflow: auto; z-index: 2; outline: none; }
+.xg-size { pointer-events: none; }
+.xg-pane { position: absolute; left: 46px; top: 22px; overflow: hidden; }
+.xg-gridlines, .xg-cells { position: absolute; inset: 0; }
+.xg-gridlines i { position: absolute; background: var(--xg-line); }
+.xg-c { position: absolute; display: flex; align-items: flex-end; padding: 0 3px; overflow: hidden; white-space: pre; box-sizing: border-box; }
+.xg-c.wrap { white-space: pre-wrap; word-break: break-word; }
+.xg-sel { position: absolute; background: color-mix(in srgb, var(--accent) 14%, transparent); border: 1px solid var(--accent); box-sizing: border-box; pointer-events: none; }
+.xg-act { position: absolute; border: 2px solid var(--accent); box-sizing: border-box; pointer-events: none; }
+.xg-in { position: absolute; box-sizing: border-box; margin: 0; padding: 1px 3px; border: 2px solid var(--accent); font: inherit; color: transparent; background: transparent; caret-color: transparent; resize: none; overflow: hidden; outline: none; opacity: 0; z-index: 1; white-space: pre; }
+.xg-in.on { opacity: 1; color: #111; background: #fff; caret-color: auto; z-index: 3; box-shadow: 0 2px 8px rgba(0, 0, 0, .18); }
+.xg-colhdr, .xg-rowhdr, .xg-corner { position: absolute; overflow: hidden; background: var(--xg-hdr); color: var(--muted); font: 12px/1 system-ui, sans-serif; }
+.xg-colhdr { left: 46px; top: 0; height: 22px; border-bottom: 1px solid var(--border); }
+.xg-rowhdr { left: 0; top: 22px; width: 46px; border-right: 1px solid var(--border); }
+.xg-corner { left: 0; top: 0; width: 46px; height: 22px; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+.xg-colhdr i, .xg-rowhdr i { position: absolute; display: flex; align-items: center; justify-content: center; font-style: normal; box-sizing: border-box; }
+.xg-colhdr i { top: 0; height: 22px; border-right: 1px solid var(--border); }
+.xg-rowhdr i { left: 0; width: 46px; border-bottom: 1px solid var(--border); }
+.xg-colhdr i.on, .xg-rowhdr i.on { color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--xg-hdr)); font-weight: 600; }
+.xg-tabs { display: flex; gap: 2px; padding: 0 8px; overflow-x: auto; border-top: 1px solid var(--border); background: var(--surface); }
+.xg-tab { border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.xg-tab[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
