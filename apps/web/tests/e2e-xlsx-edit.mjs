@@ -170,6 +170,7 @@ test('XLSX 편집: 격자, 이동·입력·한국어, 서식, 되돌리기, 붙�
   await page.waitForFunction(() => /반영/.test(document.getElementById('status').textContent), null, { timeout: 60000 });
   await page.waitForFunction(() => document.querySelector('.page[data-rendered="1"]'), null, { timeout: 30000 });
   // 쪽은 그림(<img>)이라 찾기로 확인한다: 새로 넣은 '한글 입력'이 다시 조판한 쪽에 있다
+  await page.keyboard.press('Control+f');
   await page.fill('#search-input', '한글 입력');
   await page.waitForFunction(() => /\/ 1$/.test(document.getElementById('search-count').textContent), null, { timeout: 15000 });
   assert.equal(await page.locator('#stage').isVisible(), true);
