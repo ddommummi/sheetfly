@@ -4,6 +4,8 @@
 #   5) WASM 빌드(HWP 엔진 rhwp + DOCX 엔진 fmt-docx)  6) 웹 빌드 → apps/web/dist
 # Workers Builds 설정: Root directory = apps/web, Build command = `bash ../../scripts/cloudflare-build.sh`,
 #                      Deploy command = `npx wrangler deploy` (기본값). 자세한 절차: docs/deploy-cloudflare.md
+# 2026-12-15부터(D-068) 이 스크립트는 GitHub Actions(.github/workflows/deploy.yml)에서 돌고, Cloudflare는 wrangler로 dist만 받는다.
+#   Workers Builds 연결을 끊기 전까지는 Cloudflare에서도 그대로 돈다(아래 설정 설명은 그때를 위한 것).
 # 환경변수: WASM_OPT=0(기본)이면 wasm-opt를 건너뛴다(빌드 약 6분 절약, brotli +4%). 1이면 적용.
 # Workers Builds는 빌드 제한 시간이 20분이고 Rust 캐시가 없어서(문서 확인) 기본은 시간 절약 쪽이다.
 set -euo pipefail

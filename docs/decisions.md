@@ -492,3 +492,9 @@
 | 31 | 한국어 글꼴 줄 높이 보정: (A)+(B)는 적용했다(D-052). 남은 일 — Word 정답 확보: 오너 PC의 Word로 만든 한국어 문서 5~10종과 Word에서 저장한 PDF 쌍, 굴림·돋움·궁서·함초롬 줄 높이(문서 한 장에 줄 간격 단일로 40줄씩 쓰고 PDF 저장)로 쪽 수를 대조하고 배수 표를 늘린다 (`docs/phase4/trial-korean-lineheight.md` 6·7절) | 4-2-3 전 |
 | 32 | ~~`docxedit` 예산 상향 승인~~ — 폐지: 용량 예산을 없앴다(D-055). (원래 내용: **`docxedit` 예산 상향 승인**: 4-2-4(서식·찾아 바꾸기)를 더하자 DOCX 편집 지연 로딩 묶음이 18,378B로 승인된 18,000B(설계 결정 6)를 넘었다. 잠정 상한 19,000B(`tools/measure/budgets-docxedit.json`). 승인하지 않으면 런 합치기(약 300B)·제목 스타일 처리를 빼야 한다 (D-054, `docs/phase4/report-docx.md` 4-2-4절 4)) | 완료 |
 | 33 | ~~4-3 PDF 설계 결정 5가지~~ — 완료: 모두 제안대로(D-059). (원래 내용: **4-3 PDF 설계 결정 5가지**(`docs/phase4/design-pdf.md` 7절, D-058): MuPDF(AGPL) 제외, 4-3-0 스파이크로 엔진 선택(기본값 pdf.js), 4-3-1 뷰어 범위(찾기·글 선택·인쇄·열기 암호, 축소판·목차는 뒤로), 한국어 PDF 시험 파일, 4-2-6 정리를 4-3 앞에 짧게 할지) | 완료 |
+
+### D-068 배포 빌드를 GitHub Actions로 옮김, Cloudflare는 dist만 받음 (2026-12-15, 오너 "그렇게 해줘")
+- **왜**: Workers Builds는 빌드 20분 제한·Rust 캐시 없음. 지금까지 실측 9분 34초~12분 42초(시작 지연 포함 17분 41초 한 번)였고, 4-4 XLSX 수식 계산기 WASM 빌드와 툴체인 1.95.0 설치로 3~5분 늘어 한도에 가까워진다.
+- **무엇**: `.github/workflows/deploy.yml`이 `main` 푸시 때 `scripts/cloudflare-build.sh`로 빌드하고 용량 예산을 본 뒤 `wrangler deploy`로 올린다. 빌드 스크립트·고정 툴체인은 그대로다. PR에서는 `--dry-run`까지만.
+- **재현성(D-022)과의 관계**: 빌드 산출물을 커밋하는 방식(D-022에서 기각)이 아니다. 매 배포를 소스에서 새로 빌드하는 것은 같고 빌드 위치만 바뀐다.
+- **오너 몫**: Cloudflare API 토큰(Edit Cloudflare Workers)과 Account ID를 저장소 시크릿에 넣기, 첫 Actions 배포 성공 뒤 Workers Builds Git 연결 끊기(docs/deploy-cloudflare.md 8절).
