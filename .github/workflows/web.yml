@@ -73,6 +73,9 @@ jobs:
       - name: DOCX WASM 빌드 (scripts/build-docx-wasm.sh)
         run: scripts/build-docx-wasm.sh
 
+      - name: XLSX 수식 계산기 WASM 빌드 (scripts/build-xlsx-calc-wasm.sh, GridCraft 고정 커밋, 툴체인 1.95.0)
+        run: scripts/build-xlsx-calc-wasm.sh
+
       - name: 웹 빌드
         working-directory: apps/web
         run: npm run build
@@ -107,6 +110,21 @@ jobs:
         run: |
           sh ../../tools/pdf-corpus/fetch-pdfjs-corpus.sh "$RUNNER_TEMP/pdfjs"
           npm run test:pdf-corpus -- "$RUNNER_TEMP/pdfjs/test/pdfs" --pages 2 --timeout 30 --edit --organize
+
+      - name: "XLSX 편집 단위 시험 (숫자 서식, 입력 해석, 편집 세션·되돌리기·저장 뒤 다시 읽기, GridCraft 계산기·시트 사이 참조·잘못된 수식 — Node)"
+        working-directory: apps/web
+        run: npm run test:xlsx-edit
+
+      - name: "XLSX 편집 E2E (격자·이동·입력·한국어·서식·붙여 넣기·되돌리기, 수식 계산기 지연 로딩·다시 계산, 다운로드 저장본 확인, 편집 끄면 쪽 보기 반영, 외부 요청·CSP 위반 0)"
+        working-directory: apps/web
+        run: npm run test:xlsx-edit-e2e
+
+      - name: "XLSX 편집 크래시 시험 (Apache POI 공개 시험 파일, 칸 고치기·서식·수식 다시 계산·저장·다시 읽기 불일치 0)"
+        working-directory: apps/web
+        timeout-minutes: 15
+        run: |
+          sh ../../tools/xlsx-edit/fetch-xlsx-corpus.sh "$RUNNER_TEMP/xcorpus"
+          npm run test:xlsx-edit-corpus -- "$RUNNER_TEMP/xcorpus" --calc
 
       - name: 배포물 라이선스 검사 (LGPL 개발 의존성·GPL 글꼴이 dist에 없음)
         working-directory: apps/web
@@ -193,6 +211,8 @@ jobs:
         run: cargo install cargo-deny --version 0.20.2 --locked
       - name: 라이선스·출처·bans (필수)
         run: cargo deny --locked --manifest-path third_party/rhwp/Cargo.toml --config licensing/deny.toml check licenses bans sources
+      - name: "XLSX 수식 계산기 라이선스·출처·bans (crates/xlsx-calc, GridCraft 고정 커밋, D-067)"
+        run: cargo deny --locked --manifest-path crates/xlsx-calc/Cargo.toml --config licensing/deny-xlsx-calc.toml check licenses bans sources
       - name: 보안 권고 (현재 실패 6건 — 업스트림 갱신 대기, docs/licensing/dependency-audit.md)
         continue-on-error: true
         run: cargo deny --locked --manifest-path third_party/rhwp/Cargo.toml --config licensing/deny.toml check advisories

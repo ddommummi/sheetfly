@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """XLSX·PPTX 시험용 문서를 만든다(openpyxl, python-pptx; 둘 다 MIT/BSD). 결과 파일은 저장소에 함께 둔다 — 다시 만들려면:
-   python3 make-office-fixtures.py   (같은 폴더에 sample.xlsx, sample.pptx를 쓴다. sample.xls/ppt는 LibreOffice로 변환:
+   python3 make-office-fixtures.py   (같은 폴더에 sample.xlsx, formulas.xlsx, sample.pptx를 쓴다. sample.xls/ppt는 LibreOffice로 변환:
    soffice --headless --convert-to xls sample.xlsx ; soffice --headless --convert-to ppt sample.pptx)"""
 import datetime, struct, zlib, os
 import openpyxl
@@ -24,6 +24,16 @@ for r in range(2, 160):                                  # 159행: 여러 쪽
     ws2.append([f'행{r}-' + ('가' * (c % 5)) if c % 7 == 0 else r * c for c in range(1, 41)])
 ws3 = wb.create_sheet('Third'); ws3['A1'] = 'third sheet'
 wb.save(os.path.join(here, 'sample.xlsx'))
+
+# XLSX 편집(4-4) 시험용: 수식이 있는 통합 문서(편집하면 GridCraft 계산기가 다시 계산한다). openpyxl은 계산 값을 쓰지 않는다.
+fb = openpyxl.Workbook(); fs = fb.active; fs.title = '매출'
+fs.append(['항목', '수량', '단가', '금액'])
+for i, (n, q, p) in enumerate([('사과', 3, 1000), ('배', 5, 2000), ('포도', 2, 3500)], start=2):
+    fs.append([n, q, p, f'=B{i}*C{i}'])
+fs.append(['합계', '=SUM(B2:B4)', None, '=SUM(D2:D4)'])
+fs['D5'].number_format = '#,##0'
+fs2 = fb.create_sheet('요약'); fs2['A1'] = '=매출!D5'; fs2['A2'] = '=TEXT(매출!D5,"#,##0")'
+fb.save(os.path.join(here, 'formulas.xlsx'))
 
 def png(w, h, rgb):
     raw = b''.join(b'\x00' + bytes(rgb) * w for _ in range(h))

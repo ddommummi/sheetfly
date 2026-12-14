@@ -50,8 +50,9 @@ export async function readPart(u8, e) {
 export const partText = async (u8, e) => td.decode(await readPart(u8, e));
 
 /** changes: Map(이름 → 새 바이트). 나머지 부품은 원본 바이트(지역 헤더 + 압축 데이터)를 그대로 복사한다. */
+// changes: 이름 → 새 바이트. 값이 null이면 그 항목을 뺀다(XLSX calcChain 지우기, 4-4).
 export async function rewriteZip(u8, changes) {
-  const { entries } = readZip(u8);
+  const entries = readZip(u8).entries.filter((e) => !(changes.has(e.name) && changes.get(e.name) === null));
   const locals = [], cds = [];
   let off = 0;
   for (const e of entries) {

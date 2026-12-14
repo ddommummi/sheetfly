@@ -98,9 +98,9 @@ test('편집 단추: HWP에만 보이고 처음엔 읽기 전용', async () => {
   await done(page);
 });
 
-test('DOCX·RTF·XLSX 등은 편집 단추가 없다(읽기 전용)', async () => {
+test('PPTX·DOC 등은 편집 단추가 없다(읽기 전용, XLSX는 4-4부터 편집: e2e-xlsx-edit.mjs)', async () => {
   const page = await newPage();
-  for (const f of ['sample.xlsx', 'sample.pptx', 'sample.doc']) {
+  for (const f of ['sample.pptx', 'sample.doc']) {
     await page.setInputFiles('#file-input', { name: f, mimeType: 'application/octet-stream', buffer: readFileSync(resolve(web, 'tests/fixtures', f)) });
     await waitState(page, 'ready', 60000);
     assert.equal(await page.locator('#edit-btn').isVisible(), false, f);

@@ -5,11 +5,13 @@ import { layoutDocument, pageToSvg, createCanvasMeasurer, parseRtf, parsePptx, a
 
 let pages = null;
 let measure = null;
-let docBytes = null;   // 편집할 수 있는 DOCX의 원본 바이트(편집을 시작할 때 편집 세션이 이것으로 문서 XML을 읽는다). 그 밖의 형식은 null.
+let docBytes = null;   // 편집할 수 있는 DOCX·XLSX의 원본 바이트(편집을 시작할 때 편집 세션이 이것으로 문서 XML을 읽는다). 그 밖의 형식은 null.
+let docKind = null;    // 'docx' | 'xlsx'
 let edit = null;       // 편집 상태 { session, readIr, count } — 편집 계층(docx-edit.js)이 만든다
 let editMod = null;    // 편집 계층(지연 로딩)
+let xlsxMod = null;    // XLSX 편집 계층(xlsx-edit.js, 지연 로딩)
 /** 지금 보여 줄 쪽 목록: 편집을 시작했으면 편집 세션의 조판(편집으로 바뀐다), 아니면 열 때의 조판. */
-const curPages = () => (edit ? edit.session.pages : pages);
+const curPages = () => (edit && docKind !== 'xlsx' ? edit.session.pages : pages);
 let searchToken = 0;
 const enc = new TextEncoder();
 
@@ -47,7 +49,14 @@ async function readIr(bytes, kind) {
 async function openDocument({ buffer, kind }) {
   const bytes = new Uint8Array(buffer);
   const full = await readIr(bytes, kind);
-  edit = null; docBytes = full.kind === 'docx' ? bytes : null;
+  edit = null; docKind = full.kind === 'docx' || full.kind === 'xlsx' ? full.kind : null; docBytes = docKind ? bytes : null;
+  const r = layoutFull(full);
+  r.meta.sheetEdit = docKind === 'xlsx';   // 메인이 XLSX 편집 단추를 보일지 정한다(이름만 .xls인 OOXML도 된다)
+  return r;
+}
+
+/** 읽은 IR을 쪽으로 나눈다(열기, XLSX 편집 뒤 다시 그리기). */
+function layoutFull(full) {
   try {
     if (!measure) measure = createCanvasMeasurer();
     const adaptWarnings = [];
@@ -180,6 +189,21 @@ self.onmessage = async (e) => {
     if (m.type === 'render') { const r = renderPage(m); return reply(r, [r.svg]); }
     if (m.type === 'search') return reply(await search(m));
     // 편집: 편집 계층(docx-edit.js)은 편집을 시작할 때만 받는다(지연 로딩, docs/phase4/design-docx.md 7절). 문서는 원본 바이트에서 다시 읽어 편집 세션이 따로 갖는다.
+    if (m.type === 'xlsxRelayout') {
+      // XLSX 격자 편집을 끝낼 때: 지금 편집 상태를 저장한 바이트로 쪽 화면을 다시 만든다(편집 세션·되돌리기는 그대로 둔다)
+      if (docKind !== 'xlsx' || !edit) throw { code: 'render_failed', message: 'edit not ready' };
+      const { bytes } = await xlsxMod.run(edit, { op: 'save' });
+      const r = layoutFull(await readIr(bytes, 'xlsx'));
+      return reply(r, [r.sizes.buffer]);
+    }
+    if (m.type === 'editInit' && docKind === 'xlsx') {
+      // XLSX: 격자 편집(4-4). 쪽 화면은 편집하는 동안 쓰지 않으므로 그대로 둔다(끝나면 저장본으로 다시 연다).
+      if (!edit) {
+        xlsxMod = xlsxMod ?? await import(/* XLSX 편집 계층 URL은 메인이 알려 준다 */ m.url);
+        edit = await xlsxMod.openEdit({ bytes: docBytes, calcWasmUrl: m.calcWasmUrl });
+      }
+      return reply({ xlsx: true, ...(await xlsxMod.run(edit, { op: 'sheets' })) });
+    }
     if (m.type === 'editInit') {
       if (!docBytes) throw { code: 'edit_unsupported', message: 'not an editable document' };
       if (!edit) {
@@ -193,14 +217,15 @@ self.onmessage = async (e) => {
       return reply({ sizes, pageCount: edit.count }, [sizes.buffer]);
     }
     if (m.type === 'edit') {
-      if (!edit || !editMod) throw { code: 'render_failed', message: 'edit not ready' };
-      const r = await editMod.run(edit, m);
+      const mod = docKind === 'xlsx' ? xlsxMod : editMod;
+      if (!edit || !mod) throw { code: 'render_failed', message: 'edit not ready' };
+      const r = await mod.run(edit, m);
       const transfer = [];
       if (r.sizes) transfer.push(r.sizes.buffer);
       if (r.bytes) transfer.push(r.bytes.buffer);
       return reply(r, transfer);
     }
-    if (m.type === 'close') { pages = null; edit = null; docBytes = null; return reply({}); }
+    if (m.type === 'close') { pages = null; edit = null; docBytes = null; docKind = null; return reply({}); }
     fail({ code: 'unknown', message: `unknown message ${m.type}` });
   } catch (err) {
     if (m.type === 'init') return fail({ code: 'worker_failed', message: String(err && err.message || err) });

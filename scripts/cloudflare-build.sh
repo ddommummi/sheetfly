@@ -46,9 +46,10 @@ wasm-bindgen --version
 step "4/6 npm ci"
 ( cd apps/web && npm ci --no-audit --no-fund )
 
-step "5/6 WASM 빌드 (WASM_OPT=$WASM_OPT): HWP 엔진, DOCX 엔진"
+step "5/6 WASM 빌드 (WASM_OPT=$WASM_OPT): HWP 엔진, DOCX 엔진, XLSX 수식 계산기"
 scripts/build-wasm.sh
 scripts/build-docx-wasm.sh
+scripts/build-xlsx-calc-wasm.sh   # 툴체인 1.95.0을 따로 설치한다(GridCraft rust-version, D-067)
 
 step "6/6 웹 빌드"
 ( cd apps/web && node scripts/build.mjs )

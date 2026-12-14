@@ -1,0 +1,32 @@
+# XLSX 편집의 수식 재계산(4-4, D-067). GridCraft(알파, MIT OR Apache-2.0)를 v0.20.0 커밋에 고정해 계산에만 쓴다.
+# 저장은 웹 쪽(S2, 원본 ZIP 부분 교체)이 하고, 여기서는 값만 돌려준다.
+# 루트 작업공간과 Cargo.lock을 나눈다: GridCraft의 의존성 58개가 rhwp·office_oxide 빌드의 버전 고르기에 끼지 않게 하려고.
+# GridCraft 올리기: rev를 바꾸고 `cargo update -p gridcraft-calc` 뒤 XLSX 계산 대조 시험을 다시 돌린다(docs/phase4/design-xlsx.md 4.1절).
+[package]
+name = "xlsx-calc"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+gridcraft-core = { git = "https://github.com/storytold/gridcraft", rev = "fc9fd456b70041e7beced6d295085b83349c3ea3" }
+gridcraft-formula = { git = "https://github.com/storytold/gridcraft", rev = "fc9fd456b70041e7beced6d295085b83349c3ea3" }
+gridcraft-model = { git = "https://github.com/storytold/gridcraft", rev = "fc9fd456b70041e7beced6d295085b83349c3ea3" }
+gridcraft-calc = { git = "https://github.com/storytold/gridcraft", rev = "fc9fd456b70041e7beced6d295085b83349c3ea3" }
+gridcraft-xlsx = { git = "https://github.com/storytold/gridcraft", rev = "fc9fd456b70041e7beced6d295085b83349c3ea3" }
+# 루트 작업공간(rhwp·fmt-docx)과 같은 판: CLI(scripts/ensure-wasm-bindgen.sh)와 맞아야 한다.
+wasm-bindgen = "=0.2.127"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[workspace]
