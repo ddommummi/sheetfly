@@ -31,6 +31,9 @@
 ## 3. CI
 이 환경에는 Chromium이 없어 E2E는 CI에서 돈다(PDF와 같음). CI 결과는 PR에 적는다.
 
+- **최종 실행 [49321532948](https://github.com/ddommummi/sheetfly/actions/runs/49321532948)** (커밋 `e9f3b2c`, 2026-12-14 15:26~15:57 UTC): 모든 단계 통과. cargo-deny(수식 계산기 포함), 세 WASM 빌드, XLSX 단위 시험 5/5, XLSX E2E 3/3, XLSX 코퍼스 `--calc`(openFail 0, saveFail 0, mismatch 0, calcFail 1), 기존 HWP·DOCX·PDF 시험 전부.
+- 앞선 실패와 원인: CSP가 HTML `style` 속성을 막음(→ style 객체로 위치 지정), 쪽 글이 `<img>`라 DOM에서 못 읽음(→ 검색으로 확인), 지역 변수와 이름이 겹친 TDZ 오류(→ `posEl`), 검색 막대를 열지 않음(→ Ctrl+F), 기존 HWP·DOCX E2E가 XLSX를 읽기 전용으로 기대(→ 목록에서 뺌). 한 번은 이 PR과 무관한 rhwp `wasm-opt`가 러너에서 "Illegal instruction"으로 죽어 한 번 다시 돌렸다.
+
 ## 4. 크기 (brotli q11, 모두 지연 로딩)
 | 자산 | 원래 | brotli |
 |---|---|---|
