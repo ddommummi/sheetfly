@@ -4,6 +4,8 @@
 //   열기 암호, 머리만 PDF인 파일, 글꼴을 넣지 않은 한국어(CMap을 우리 사이트에서 받음), 엔진 멈춤 감시, 외부 요청·CSP 위반·페이지 오류 0.
 //   4-3-2: 편집 단추, 형광펜(글 선택)·메모·글 상자·손글씨, 되돌리기, 폼 채우기, 다른 이름으로 저장(원본 앞부분 그대로, 다시 열어 확인).
 //   4-3-3: 쪽 정리 화면(축소판, 고르기, 돌리기, 지우기, 옮기기, 다른 PDF 넣기), 적용·되돌리기·저장, 고른 쪽 따로 저장, PDFium은 적용할 때만 받음.
+//   4-3-4: 글 고치기(원래 글꼴에 없는 글자는 나눔고딕 서브셋), 새 글, 영역 지우기, 밑줄, 원래 주석 지우기, 그림 넣기·끌어 옮기기, 되돌리기, 저장,
+//          한국어 글 상자 모양(/AP), 글꼴은 필요할 때만 받음.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -461,5 +463,156 @@ test('쪽 정리: 고른 쪽만 새 PDF로 저장하고, 취소하면 문서는 
   await page.waitForFunction(() => !document.querySelector('dialog.organizer'), null, { timeout: 10000 });
   assert.equal(await page.locator('.page').count(), 3, '취소하면 쪽이 그대로');
   assert.equal(await page.evaluate(() => document.body.hasAttribute('data-dirty')), false);
+  await done(page);
+});
+
+// ── 내용 편집(4-3-4) ───────────────────────────────────────────────────
+const { deflateSync, crc32 } = await import('node:zlib');
+function solidPng(wd, ht, rgb) {
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+    const td = Buffer.concat([Buffer.from(type, 'latin1'), data]);
+    const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(td) >>> 0);
+    return Buffer.concat([len, td, crc]);
+  };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(wd, 0); ihdr.writeUInt32BE(ht, 4); ihdr[8] = 8; ihdr[9] = 2;
+  const raw = Buffer.alloc((wd * 3 + 1) * ht);
+  for (let y = 0; y < ht; y++) for (let x = 0; x < wd; x++) raw.set(rgb, y * (wd * 3 + 1) + 1 + x * 3);
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+async function pageTexts(bytes) {
+  const t = getDocument({ data: bytes.slice(), verbosity: 0 }); const d = await t.promise;
+  const out = [];
+  for (let i = 1; i <= d.numPages; i++) out.push((await (await d.getPage(i)).getTextContent()).items.map((x) => x.str).join('|'));
+  await t.destroy();
+  return out;
+}
+/** 쪽의 확대 배율(쪽 요소는 확대된 크기, 편집 층은 쪽 px 크기다). */
+const zoomOf = (page, i) => page.evaluate((i) => {
+  const p = document.querySelectorAll('.page')[i];
+  return p.getBoundingClientRect().width / p.querySelector('.pdf-edit-layer').offsetWidth;
+}, i);
+/** 쪽 px(편집기·Worker와 같은 단위) → 화면 좌표. 위의 at()은 쪽 요소 크기 기준이라 확대 배율을 넣지 않는다. */
+async function atPx(page, i, x, y) {
+  const z = await zoomOf(page, i);
+  return at(page, i, x * z, y * z);
+}
+async function drag(page, i, [x1, y1], [x2, y2]) {
+  const z = await zoomOf(page, i);
+  const [sx, sy] = await atPx(page, i, x1, y1);
+  await page.mouse.move(sx, sy); await page.mouse.down();
+  for (let k = 1; k <= 8; k++) await page.mouse.move(sx + ((x2 - x1) * z * k) / 8, sy + ((y2 - y1) * z * k) / 8);
+  await page.mouse.up();
+}
+/** 대화상자를 기다린다. 안 열리면 그때의 상태 글을 알려 준다. */
+async function waitDialog(page, sel) {
+  try { await page.waitForSelector(sel, { timeout: 30000 }); }
+  catch { throw new Error(`대화상자 ${sel} 기다리다 끝남, 지금 상태 글: ${await page.locator('#status').innerText()}`); }
+}
+
+test('내용 편집: 글 고치기·새 글·영역 지우기·밑줄·원래 주석 지우기, 저장하면 문서 내용이 바뀐다', async () => {
+  const page = await newPage();
+  await openPdf(page, '보고서.pdf', fx('sample.pdf'));
+  await waitText(page, 0, /추진 배경/);
+  await startPdfEdit(page);
+  assert.ok(!page.__rec.requests.some((u) => /pdffont-/.test(u)), '글꼴은 편집을 켤 때 받지 않는다');
+  // 글 고치기: 줄을 누르면 그 줄의 글이 대화상자에 나온다. 원래 글꼴에 없는 글자(뷁)는 나눔고딕으로 다시 쓴다
+  await tool(page, '글 고치기');
+  await page.mouse.click(...await atPx(page, 0, 90, 166));
+  await waitDialog(page, 'dialog[open] input[type="text"]');
+  assert.equal(await page.inputValue('dialog[open] input[type="text"]'), '1. 추진 배경');
+  await page.fill('dialog[open] input[type="text"]', '1. 뷁 추진 배경');
+  await page.click('dialog[open] .btn.primary');
+  await waitStatus(page, /나눔고딕으로 다시 썼습니다/);
+  await waitText(page, 0, /뷁 추진 배경/);
+  assert.ok(page.__rec.requests.some((u) => /\/assets\/pdffont-[0-9a-f]+\.ttf$/.test(u)), '없는 글자를 쓸 때 글꼴을 받는다');
+  // 새 글
+  await tool(page, '새 글');
+  await page.mouse.click(...await atPx(page, 0, 300, 700));
+  await waitDialog(page, 'dialog[open] textarea');
+  await page.fill('dialog[open] textarea', '새로 넣은 글');
+  await page.click('dialog[open] .btn.primary');
+  await waitStatus(page, /글을 넣었습니다/);
+  await waitText(page, 0, /새로 넣은 글/);
+  // 영역 지우기: 끌어서 고르고 확인한다
+  await tool(page, '영역 지우기');
+  await drag(page, 0, [74, 262], [396, 286]);
+  await waitDialog(page, 'dialog[open] [data-yes]');
+  await page.click('dialog[open] [data-yes]');
+  await waitStatus(page, /고른 영역을 지웠습니다/);
+  await page.waitForFunction(() => !/열기 암호/.test(document.querySelectorAll('.page')[0]?.querySelector('.text-layer')?.textContent || 'x열기 암호'), null, { timeout: 30000 });
+  // 밑줄: 글을 고르고 단추
+  await waitText(page, 0, /정보화팀/);
+  await page.evaluate(() => {
+    const span = [...document.querySelectorAll('.page .text-layer span')].find((s) => /정보화팀/.test(s.textContent));
+    const r = document.createRange(); r.selectNodeContents(span);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+  });
+  await tool(page, '밑줄');
+  await waitStatus(page, /밑줄을 그었습니다/);
+  await settle(page);
+  let { bytes } = await savePdf(page);
+  let t = (await pageTexts(bytes))[0];
+  assert.match(t, /1\. 뷁 추진 배경/); assert.match(t, /새로 넣은 글/); assert.ok(!/열기 암호/.test(t), t);
+  assert.deepEqual((await reopen(bytes))[0].map((a) => a.subtype), ['Underline']);
+  assert.ok(new TextDecoder('latin1').decode(bytes).includes('SheetflyKR-Regular'), '넣은 서브셋은 이름을 바꿨다');
+  // 원래 주석(방금 저장한 밑줄) 지우기: 주석 옮기기 도구로 누르고 확인
+  await tool(page, '주석 옮기기');
+  const box = await page.evaluate(() => {
+    const span = [...document.querySelectorAll('.page .text-layer span')].find((s) => /정보화팀/.test(s.textContent));
+    const p = span.closest('.page'), r = span.getBoundingClientRect(), pr = p.getBoundingClientRect(), z = pr.width / p.querySelector('.pdf-edit-layer').offsetWidth;
+    return [(r.left - pr.left) / z + 10, (r.bottom - pr.top) / z - 2];
+  });
+  await page.mouse.click(...await atPx(page, 0, ...box));
+  await waitDialog(page, 'dialog[open] [data-yes]');
+  await page.click('dialog[open] [data-yes]');
+  await waitStatus(page, /주석을 지웠습니다/);
+  await settle(page);
+  ({ bytes } = await savePdf(page));
+  assert.deepEqual((await reopen(bytes))[0].map((a) => a.subtype), []);
+  // 되돌리기 두 번: 밑줄이 다시 생기고, 그 전으로
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+z'); await waitStatus(page, /되돌렸습니다/); await settle(page);
+  ({ bytes } = await savePdf(page));
+  assert.deepEqual((await reopen(bytes))[0].map((a) => a.subtype), ['Underline']);
+  await done(page);
+});
+
+test('내용 편집: 그림 넣기·끌어 옮기기·되돌리기, 한국어 글 상자는 저장할 때 모양을 넣는다', async () => {
+  const page = await newPage();
+  await openPdf(page, '보고서.pdf', fx('sample.pdf'));
+  await startPdfEdit(page);
+  await tool(page, '그림');
+  await page.mouse.click(...await atPx(page, 0, 450, 600));
+  await waitDialog(page, 'dialog[open] input[type="file"]');
+  await page.setInputFiles('dialog[open] input[type="file"]', { name: '도장.png', mimeType: 'image/png', buffer: solidPng(60, 30, [220, 0, 0]) });
+  await page.click('dialog[open] .btn.primary');
+  await waitStatus(page, /그림을 넣었습니다/);
+  await settle(page);
+  // 넣은 그림(60×30 → 쪽 px 80×40)을 끌어 옮긴다
+  await drag(page, 0, [490, 620], [590, 720]);
+  await waitStatus(page, /옮겼습니다/);
+  await settle(page);
+  // Node의 pdf.js는 그림을 그리지 않으므로 저장한 파일에서 넣은 그림(가로 60)을 센다
+  const imgRect = async () => {
+    const { bytes } = await savePdf(page);
+    return new TextDecoder('latin1').decode(bytes).split('endobj').filter((o) => /\/Subtype\s*\/Image/.test(o) && /\/Width\s+60\b/.test(o)).length;
+  };
+  assert.equal(await imgRect(), 1, '그림 하나');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+z'); await waitStatus(page, /되돌렸습니다/); await settle(page);
+  await page.keyboard.press('Control+z'); await waitStatus(page, /되돌렸습니다/); await settle(page);
+  assert.equal(await imgRect(), 0, '되돌리면 그림이 없다');
+  // 한국어 글 상자(4-3-2 주석): 저장할 때 모양(/AP)을 넣는다
+  await tool(page, '글 상자');
+  await page.mouse.click(...await atPx(page, 0, 120, 900));
+  await waitDialog(page, 'dialog[open] textarea');
+  await page.fill('dialog[open] textarea', '검토 완료');
+  await page.click('dialog[open] .btn.primary');
+  await waitStatus(page, /글 상자를 넣었습니다/);
+  const { bytes } = await savePdf(page);
+  const ft = (await reopen(bytes))[0].find((x) => x.subtype === 'FreeText');
+  assert.equal(ft.contentsObj.str, '검토 완료');
+  assert.ok(ft.hasAppearance, '모양이 있어 다른 PDF 프로그램에서도 보인다');
   await done(page);
 });

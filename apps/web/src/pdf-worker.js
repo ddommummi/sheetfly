@@ -26,6 +26,8 @@ let password = '';     // 저장본을 다시 열어 확인할 때 쓴다(이 Wo
 let edits = null;     // 주석·폼 편집 상태(4-3-2). editInit에서 만든다
 // 쪽 정리(4-3-3): PDFium 모듈·WASM 주소(editInit에서 받는다), 넣을 다른 PDF, 되돌리기용 사본
 let pagesUrl = '', pagesWasm = '';
+let fontUrl = '', fontBytes = null;   // 내용 편집(4-3-4): 원래 글꼴에 없는 글자를 쓸 OFL 한국어 글꼴(필요할 때만 받는다)
+let contentBase = null;   // 지금 문서의 바이트(PDFium으로 볼 때 쓴다). swap·열기 때 비운다
 let pdfium = null;    // Promise<{ mod, P }> — 처음 적용할 때만 불러온다
 const sources = new Map();   // 원본 번호(1부터) → { bytes, password, task, doc, name }
 let srcSeq = 0;
@@ -85,7 +87,7 @@ async function closeDocument() {
   searchToken++;
   texts.clear();
   sizes = null;
-  edits = null; password = '';
+  edits = null; password = ''; contentBase = null;
   const t = task;
   task = null; doc = null;
   if (t) { try { await t.destroy(); } catch { /* 이미 닫힘 */ } }
@@ -337,6 +339,7 @@ async function build(id, plan) {
 /** 지금 문서를 bytes로 바꿔 연다(같은 암호). 편집 상태는 새로 만든다. */
 async function swap(bytes) {
   const keep = password;
+  contentBase = null;
   const r = await openDocument({ buffer: bytes.slice().buffer, password: keep });
   edits = createEdits(doc, PX, () => password);
   return r;
@@ -362,11 +365,208 @@ async function pagesUndo({ history: h, back }) {
   return swap(back ? e.before : e.after);
 }
 
+// ── 내용 편집(4-3-4) ─────────────────────────────────────────────────
+// 몸통은 src/pdf/content.js(PDFium, 쪽 정리와 같은 지연 로딩 묶음). 여기서는 화면 px ↔ PDF 좌표 바꾸기(쪽 돌림 포함),
+// 아직 파일에 쓰지 않은 주석 먼저 넣기, 결과를 pdf.js로 다시 열어 확인, 문서 바꾸기, 되돌리기용 사본을 맡는다.
+const VERIFY_ALL = 300;   // 이보다 긴 문서는 고친 쪽과 앞뒤 일부 쪽만 지문을 견준다(편집 하나마다 전체를 읽으면 느리다)
+
+async function loadFont() {
+  if (fontBytes) return fontBytes;
+  if (!fontUrl) throw { code: 'content_failed', message: 'font is not set up' };
+  const r = await fetch(fontUrl);
+  if (!r.ok) throw { code: 'content_failed', message: `font ${r.status}` };
+  fontBytes = new Uint8Array(await r.arrayBuffer());
+  return fontBytes;
+}
+
+async function engine(id) {
+  const alive = setInterval(() => progress(id, 0, 0, 'load'), 5000);
+  try { return await getPdfium(); } finally { clearInterval(alive); }
+}
+
+async function viewportOf(d, page) {
+  if (!Number.isInteger(page) || page < 0 || page >= d.numPages) throw { code: 'content_failed', message: 'bad page' };
+  return (await d.getPage(page + 1)).getViewport({ scale: PX });
+}
+const num = (v) => { const n = Number(v); if (!Number.isFinite(n)) throw { code: 'content_failed', message: 'bad number' }; return n; };
+/** PDF 사각형 → 쪽 px [x, y, w, h] */
+function pxRect(vp, r) {
+  const [a, b] = vp.convertToViewportPoint(r[0], r[1]), [c, d] = vp.convertToViewportPoint(r[2], r[3]);
+  return [Math.min(a, c), Math.min(b, d), Math.abs(c - a), Math.abs(d - b)];
+}
+
+/** 누른 자리(쪽 px)에 무엇이 있는지. ref는 그대로 돌려받아 편집 요청에 쓴다. */
+async function contentProbe({ id, page, x, y }) {
+  const vp = await viewportOf(doc, page);
+  contentBase ??= (await doc.getData()).slice();
+  const { mod, P } = await engine(id);
+  const r = mod.probe(P, contentBase, password, page, vp.convertToPdfPoint(num(x), num(y)));
+  const out = {};
+  if (r.line) out.line = { text: r.line.text, rect: pxRect(vp, r.line.rect), size: r.line.size, color: r.line.color, scan: r.line.scan, ref: { objs: r.line.objs, sig: r.line.sig } };
+  if (r.image) out.image = { rect: pxRect(vp, r.image.rect), ref: { obj: r.image.obj, sig: r.image.sig } };
+  if (r.annot) out.annot = { kind: r.annot.kind, movable: r.annot.movable, rect: pxRect(vp, r.annot.rect), ref: { index: r.annot.index, sub: r.annot.sub, rect: r.annot.rect } };
+  return out;
+}
+
+/** 화면에서 온 편집 요청(쪽 px)을 PDFium에 넘길 모양(PDF 좌표)으로 바꾼다. 신뢰할 수 없는 입력: 필요한 값만 골라 담는다. */
+function toPdfOp(vp, m) {
+  const op = { kind: m.kind, page: m.page };
+  const pt = (x, y) => vp.convertToPdfPoint(num(x), num(y));
+  const ref = m.ref || {};
+  const unitM = (x, y) => {
+    // 화면 방향의 1pt 가로·세로를 PDF 방향으로(쪽이 돌아가 있어도 글이 바로 서게)
+    const p0 = pt(x, y), p1 = pt(x + PX, y), p2 = pt(x, y - PX);
+    return [p1[0] - p0[0], p1[1] - p0[1], p2[0] - p0[0], p2[1] - p0[1], p0[0], p0[1]];
+  };
+  switch (m.kind) {
+    case 'editLine': Object.assign(op, { objs: ref.objs, sig: ref.sig, text: String(m.text ?? '') }); break;
+    case 'addText': {
+      const size = num(m.size);
+      const lines = String(m.text ?? '').replace(/\r\n?/g, '\n').split('\n').slice(0, 200);
+      Object.assign(op, { size, color: m.color, lines: lines.map((t, i) => ({ text: t, m: unitM(num(m.x), num(m.y) + size * PX * (0.9 + 1.25 * i)) })) });
+      break;
+    }
+    case 'addImage': {
+      const [x, y, w, h] = (m.box || []).map(num);
+      if (!(w > 0 && h > 0)) throw { code: 'content_failed', message: 'bad box' };
+      const bl = pt(x, y + h), br = pt(x + w, y + h), tl = pt(x, y);
+      Object.assign(op, { m: [br[0] - bl[0], br[1] - bl[1], tl[0] - bl[0], tl[1] - bl[1], bl[0], bl[1]], data: m.data });
+      break;
+    }
+    case 'replaceImage': Object.assign(op, { obj: ref.obj, sig: ref.sig, data: m.data }); break;
+    case 'removeObj': Object.assign(op, { obj: ref.obj, objs: ref.objs, sig: ref.sig }); break;
+    case 'moveObj': case 'moveAnnot': {
+      const a = pt(0, 0), b = pt(num(m.dx), num(m.dy));
+      Object.assign(op, ref.index !== undefined ? { index: ref.index, sub: ref.sub, rect: ref.rect } : { obj: ref.obj, objs: ref.objs, sig: ref.sig }, { dx: b[0] - a[0], dy: b[1] - a[1] });
+      break;
+    }
+    case 'removeAnnot': Object.assign(op, { index: ref.index, sub: ref.sub, rect: ref.rect }); break;
+    case 'erase': {
+      const [x, y, w, h] = (m.box || []).map(num);
+      const a = pt(x, y), b = pt(x + w, y + h);
+      op.rect = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
+      break;
+    }
+    case 'markup':
+      if (!Array.isArray(m.rects) || !m.rects.length) throw { code: 'content_failed', message: 'bad rects' };
+      Object.assign(op, { mark: m.mark, color: m.color, quads: m.rects.slice(0, 500).map((r) => {
+        const [x, y, w, h] = r.map(num);
+        return [...pt(x, y), ...pt(x + w, y), ...pt(x, y + h), ...pt(x + w, y + h)];
+      }) });
+      break;
+    default: throw { code: 'content_failed', message: 'unknown edit' };
+  }
+  return op;
+}
+
+/** 편집 하나를 적용한다: 결과를 확인하고 문서를 바꾼다. 되돌리기는 쪽 정리와 같은 사본 기록(pagesUndo)을 쓴다. */
+async function contentEdit({ id, op: m }) {
+  if (!doc) throw { code: 'content_failed', message: 'no document' };
+  if (await assemblyLocked(doc)) throw { code: 'content_locked', message: 'document locked' };
+  const vp = await viewportOf(doc, m?.page);
+  const op = toPdfOp(vp, m);
+  // 아직 파일에 쓰지 않은 주석·폼(4-3-2)을 먼저 넣는다(쪽 정리와 같다)
+  const pending = !!(edits && doc.annotationStorage.size);
+  let baseBytes;
+  if (pending) {
+    try { baseBytes = (await edits.save()).bytes.slice(); }
+    catch (e) { if (e?.fatal) throw e; throw { code: 'content_failed', message: `annotations: ${e?.message || e}` }; }
+  } else baseBytes = contentBase ?? (await doc.getData()).slice();
+  let baked = null;
+  try {
+    if (pending) baked = await openSource(baseBytes, password, docOptions());
+    const d = baked ? baked.doc : doc;
+    const n = d.numPages;
+    const check = n <= VERIFY_ALL ? [...Array(n).keys()] : [...new Set([...Array(20).keys(), ...Array.from({ length: 20 }, (_, k) => n - 1 - k), op.page])].filter((i) => i >= 0 && i < n);
+    const expect = [];
+    for (const i of check) expect.push(i === op.page ? null : await fingerprint(d, i));
+    const { mod, P } = await engine(id);
+    let r;
+    try { r = mod.edit(P, baseBytes, password, op, fontBytes); }
+    catch (e) {
+      if (e?.code !== 'font_needed') throw e;
+      const alive = setInterval(() => progress(id, 0, 0, 'font'), 5000);
+      try { await loadFont(); } finally { clearInterval(alive); }
+      r = mod.edit(P, baseBytes, password, op, fontBytes);
+    }
+    const v = await verifyContent(r.bytes, n, check, expect, op, mod.squash);
+    if (!v.ok) throw { code: 'content_failed', message: `verify: ${v.problem}` };
+    const s = await swap(r.bytes);
+    contentBase = r.bytes;
+    return { ...s, history: remember(baseBytes, r.bytes), info: r.info };
+  } finally {
+    if (baked) await baked.task.destroy().catch(() => {});
+  }
+}
+
+/** 결과 확인: 같은 암호로 열리고, 쪽 수가 같고, 고치지 않은 쪽은 지문(글·크기·돌림·주석)이 그대로, 넣은 글은 고친 쪽에 있다. */
+async function verifyContent(bytes, n, check, expect, op, squash) {
+  const opts = { ...docOptions() };
+  if (password) {
+    const t = getDocument({ ...opts, data: bytes.slice(), password: undefined, isEvalSupported: false });
+    try { await t.promise; return { ok: false, problem: 'password lost' }; } catch (e) { if (e?.name !== 'PasswordException') return { ok: false, problem: 'reopen' }; }
+    finally { await t.destroy().catch(() => {}); }
+  }
+  const t = getDocument({ ...opts, data: bytes.slice(), password: password || undefined, isEvalSupported: false });
+  try {
+    const d = await t.promise;
+    if (d.numPages !== n) return { ok: false, problem: 'page count' };
+    for (let k = 0; k < check.length; k++) {
+      const i = check[k];
+      if (i === op.page) {
+        const want = op.kind === 'addText' ? op.lines.map((l) => l.text).join('') : op.kind === 'editLine' ? op.text : '';
+        if (squash(want)) {
+          const got = squash((await (await d.getPage(i + 1)).getTextContent()).items.map((it) => it.str ?? '').join(''));
+          if (!got.includes(squash(want))) return { ok: false, problem: 'new text missing' };
+        }
+        continue;
+      }
+      const got = await fingerprint(d, i);
+      for (const key of ['text', 'w', 'h', 'rotate', 'annots']) {
+        const same = key === 'w' || key === 'h' ? Math.abs(got[key] - expect[k][key]) <= 2 : got[key] === expect[k][key];
+        if (!same) return { ok: false, problem: `page ${i + 1} ${key}` };
+      }
+    }
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, problem: `reopen: ${String(e?.message || e)}` };
+  } finally { await t.destroy().catch(() => {}); }
+}
+
+/** 저장(4-3-2) + 라틴 글자가 아닌 글 상자에 모양 넣기(4-3-4). 모양을 넣은 저장본도 다시 열어 쪽 수·주석 수를 본다. */
+async function saveAll(m) {
+  const r = await edits.save(m);
+  if (!r.bytes || r.verify?.unchanged || !edits.needsAppearance?.()) return r;
+  // PDFium·글꼴 주소가 없으면(편집기 밖의 시험 등) 모양 없이 pdf.js 저장본을 준다
+  if (!pagesUrl || !pagesWasm || !fontUrl) return { ...r, appearance: 0, appearanceFailed: true };
+  try {
+    const { mod, P } = await engine(m.id);
+    const font = await loadFont();
+    const f = mod.freeTextAppearance(P, r.bytes, password, font);
+    if (!f) return r;
+    const a = getDocument({ ...docOptions(), data: r.bytes.slice(), password: password || undefined, isEvalSupported: false });
+    const b = getDocument({ ...docOptions(), data: f.bytes.slice(), password: password || undefined, isEvalSupported: false });
+    try {
+      const [da, db] = [await a.promise, await b.promise];
+      if (da.numPages !== db.numPages) throw new Error('page count');
+      for (let i = 0; i < da.numPages; i++) {
+        const [fa, fb] = [await fingerprint(da, i), await fingerprint(db, i)];
+        if (fa.text !== fb.text || fa.annots !== fb.annots) throw new Error(`page ${i + 1}`);
+      }
+    } finally { await a.destroy().catch(() => {}); await b.destroy().catch(() => {}); }
+    return { ...r, bytes: f.bytes, appearance: f.fixed };
+  } catch (e) {
+    // 모양을 넣지 못해도 pdf.js 저장본은 쓸 수 있다(이 앱과 pdf.js는 글을 그린다). 화면이 알린다
+    console.warn('free text appearance', e);
+    return { ...r, appearance: 0, appearanceFailed: true };
+  }
+}
+
 // ── 메시지 처리 ───────────────────────────────────────────────────────
 // 편집 메시지(4-3-2): 몸통은 src/pdf/edit.js. 보기만 할 때는 쓰이지 않는다
 const EDIT_TYPES = new Set(['forms', 'setField', 'addAnnot', 'removeAnnot', 'restoreAnnot', 'save']);
 // 쪽 정리 메시지(4-3-3): 편집을 켠 뒤에만 쓴다. 쪽을 다시 짜는 몸통(PDFium)은 처음 적용할 때 불러온다
-const PAGE_TYPES = new Set(['pagesInfo', 'addSource', 'dropSource', 'thumb', 'organize', 'extract', 'pagesUndo']);
+const PAGE_TYPES = new Set(['pagesInfo', 'addSource', 'dropSource', 'thumb', 'organize', 'extract', 'pagesUndo', 'contentProbe', 'content']);
 
 self.onmessage = async (e) => {
   const m = e.data;
@@ -396,6 +596,7 @@ self.onmessage = async (e) => {
       edits ??= createEdits(doc, PX, () => password);
       if (m.pages) pagesUrl = new URL(m.pages, self.location.href).href;
       if (m.pagesWasm) pagesWasm = new URL(m.pagesWasm, self.location.href).href;
+      if (m.font) fontUrl = new URL(m.font, self.location.href).href;
       return reply({ ms: 0 });
     }
     if (PAGE_TYPES.has(m.type)) {
@@ -411,10 +612,12 @@ self.onmessage = async (e) => {
       if (m.type === 'organize') { const r = await organize(m); return reply(r, [r.sizes.buffer]); }
       if (m.type === 'extract') { const r = await build(m.id, m.plan); return reply({ bytes: r.bytes }, [r.bytes.buffer]); }
       if (m.type === 'pagesUndo') { const r = await pagesUndo(m); return reply(r, [r.sizes.buffer]); }
+      if (m.type === 'contentProbe') return reply(await contentProbe(m));
+      if (m.type === 'content') { const r = await contentEdit(m); return reply(r, [r.sizes.buffer]); }
     }
     if (EDIT_TYPES.has(m.type)) {
       if (!doc || !edits) throw { code: 'edit_failed', message: 'edit mode is off' };
-      const r = await edits[m.type](m);
+      const r = m.type === 'save' ? await saveAll(m) : await edits[m.type](m);
       return reply(r, r.bytes ? [r.bytes.buffer] : []);
     }
     if (m.type === 'close') { dropPages(); await closeDocument(); return reply({}); }

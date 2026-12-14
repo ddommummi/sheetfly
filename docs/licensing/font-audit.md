@@ -53,3 +53,15 @@
 2. 원 저작권 줄, RFN 여부, 라이선스 전문을 `THIRD_PARTY_LICENSES`에 수록한다.
 3. 서브셋/변환 시 RFN 규정을 확인하고 이름을 바꾼다.
 4. 결정을 `docs/decisions.md`에 기록하고 오너가 승인한다.
+
+## Sheetfly가 직접 배포하는 글꼴 (2026-12-14, 4-3-4, D-066)
+
+위 절차를 거쳐 오너(동욱 님)가 승인한 것은 아래 하나뿐이다.
+
+| 파일 | 원 배포처 | 파일 내부 표기 | 원 배포처의 라이선스 파일 | 쓰는 방식 |
+|---|---|---|---|---|
+| `apps/web/fonts/NanumGothic-Regular.ttf` (SHA-256 `76f45ef4…2e2d31`, 2,054,744 B) | google/fonts `ofl/nanumgothic/` | © 2010 NHN, 라이선스 문구 없음(위 표와 같음) | `ofl/nanumgothic/OFL.txt`: OFL 1.1, RFN Nanum·Naver Nanum·NanumGothic·Naver NanumGothic·NanumMyeongjo 등 | 파일은 수정 없이 `/assets/pdffont-<해시>.ttf`로 배포, PDF 내용 편집에서 원래 글꼴에 없는 글자를 쓸 때만 받음 |
+
+- 위 표의 "미검증"은 원 배포처(google/fonts)의 `OFL.txt`로 해소했다. 그 전문을 `licenses/NanumGothic-OFL.txt`, `THIRD_PARTY_LICENSES` 9절(`licensing/third-party-fonts.sh`), `NOTICE`, `/licenses`에 수록했다.
+- RFN: 편집한 PDF에 넣는 것은 쓴 글자만 남긴 서브셋(고친 버전)이므로 `src/pdf/subset.js`가 name 표를 새로 써서 글꼴 이름을 `SheetflyKR`로 바꾼다. 저작권 줄과 OFL 고지(이름 ID 0·13·14)는 남긴다. 시험: 만든 PDF의 `/BaseFont`·`/FontName`이 `SheetflyKR-Regular`인지 `tests/pdf-unit.mjs`가 확인한다.
+- 한국어 글 상자 모양(/AP)은 글꼴을 넣지 않고 글리프 윤곽선을 그림 명령으로 그린다(글꼴 파일이 문서에 들어가지 않음).

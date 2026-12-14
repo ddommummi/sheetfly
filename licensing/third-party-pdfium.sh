@@ -14,7 +14,8 @@ $bar
 https://pdfium.googlesource.com/pdfium  ·  https://github.com/embedpdf/embed-pdf-viewer (packages/pdfium)
 PDFium: Copyright 2014 PDFium Authors, BSD-3-Clause (some files Apache License 2.0). The WebAssembly build and
 its JavaScript glue: Copyright (c) 2024 CloudPDF, Ji Chang, MIT. Used unmodified. Loaded only when the page
-organizer applies changes or saves selected pages: assets/pdfpages-*.js (glue) and assets/pdfedit-*.wasm.
+organizer applies changes, saves selected pages or PDF content editing runs: assets/pdfpages-*.js (glue) and
+assets/pdfedit-*.wasm.
 The PDFium build includes the third-party libraries listed below (license texts from the upstream projects).
 HDR
 sec '@embedpdf/pdfium (WebAssembly build and JavaScript glue) — MIT' pdfium-embedpdf-LICENSE-MIT.txt

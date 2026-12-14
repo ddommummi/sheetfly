@@ -30,11 +30,11 @@ const docxEdit = spawnSync(process.execPath, [
   `editor=${file('editor')}`, `docxedit=${file('docxedit')}`,
 ], { stdio: 'inherit' });
 // PDF(지연 로딩, 4-3-1): pdf.js Worker 묶음과 이미지 디코더 WASM, 주석·폼 편집 화면(4-3-2, 편집을 누를 때만),
-// 쪽 정리 엔진(4-3-3, PDFium: 쪽 정리를 적용할 때만). CMap·표준 글꼴은 필요한 파일만 받으므로 따로 세지 않는다.
+// 쪽 정리 엔진(4-3-3, PDFium: 쪽 정리를 적용할 때만), 내용 편집용 한국어 글꼴(4-3-4, 원래 글꼴에 없는 글자를 쓸 때만). CMap·표준 글꼴은 필요한 파일만 받으므로 따로 세지 않는다.
 const pdfData = join(dist, assets.pdfdata);
 const pdf = spawnSync(process.execPath, [
   join(web, '../../tools/measure/check-budget.mjs'), join(web, '../../tools/measure/budgets-pdf.json'),
   `pdfworker=${file('pdfworker')}`, `pdfeditor=${file('pdfeditor')}`, `openjpeg=${join(pdfData, 'wasm/openjpeg.wasm')}`, `jbig2=${join(pdfData, 'wasm/jbig2.wasm')}`,
-  `pdfpages=${file('pdfpages')}`, `pdfedit=${file('pdfpageswasm')}`,
+  `pdfpages=${file('pdfpages')}`, `pdfedit=${file('pdfpageswasm')}`, `pdffont=${file('pdffont')}`,
 ], { stdio: 'inherit' });
 process.exit((r.status ?? 1) || (docx.status ?? 1) || (edit.status ?? 1) || (docxEdit.status ?? 1) || (pdf.status ?? 1));

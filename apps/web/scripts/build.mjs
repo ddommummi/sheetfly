@@ -91,6 +91,13 @@ const pdfiumName = `pdfedit-${createHash('sha256').update(pdfiumBytes).digest('h
 writeFileSync(join(dist, 'assets', pdfiumName), pdfiumBytes);
 out.pdfpageswasm = `/assets/${pdfiumName}`;
 
+// PDF 내용 편집용 한국어 글꼴(나눔고딕, OFL 1.1, 4-3-4·D-066). 원래 글꼴에 없는 글자를 쓸 때만 받는다.
+// 파일은 수정 없이 내보내고, 문서에는 쓴 글자만 서브셋으로 넣는다(이름은 바꿈). 업스트림 이름은 파일명에 쓰지 않는다(PRD 8.8).
+const fontBytes = readFileSync(join(web, 'fonts', 'NanumGothic-Regular.ttf'));
+const fontName = `pdffont-${createHash('sha256').update(fontBytes).digest('hex').slice(0, 10)}.ttf`;
+writeFileSync(join(dist, 'assets', fontName), fontBytes);
+out.pdffont = `/assets/${fontName}`;
+
 let buildInfo = '';
 try {
   const bi = JSON.parse(readFileSync(join(wasmDir, 'BUILD_INFO.json'), 'utf8'));
@@ -100,7 +107,7 @@ try {
 const fill = (s) => s
   .replaceAll('%MAIN%', out.main).replaceAll('%WORKER%', out.worker).replaceAll('%THEME%', out.theme)
   .replaceAll('%CSS%', out.styles).replaceAll('%WASM%', out.wasm)
-  .replaceAll('%EDITOR%', out.editor).replaceAll('%HWP_EDIT%', out.hwpedit).replaceAll('%DOCX_EDIT%', out.docxedit).replaceAll('%DOCX_WORKER%', out.docxworker).replaceAll('%DOCX_WASM%', out.docxwasm).replaceAll('%PDF_WORKER%', out.pdfworker).replaceAll('%PDF_DATA%', out.pdfdata).replaceAll('%PDF_EDITOR%', out.pdfeditor).replaceAll('%PDF_PAGES%', out.pdfpages).replaceAll('%PDF_PAGES_WASM%', out.pdfpageswasm).replaceAll('%BUILD_INFO%', buildInfo);
+  .replaceAll('%EDITOR%', out.editor).replaceAll('%HWP_EDIT%', out.hwpedit).replaceAll('%DOCX_EDIT%', out.docxedit).replaceAll('%DOCX_WORKER%', out.docxworker).replaceAll('%DOCX_WASM%', out.docxwasm).replaceAll('%PDF_WORKER%', out.pdfworker).replaceAll('%PDF_DATA%', out.pdfdata).replaceAll('%PDF_EDITOR%', out.pdfeditor).replaceAll('%PDF_PAGES%', out.pdfpages).replaceAll('%PDF_PAGES_WASM%', out.pdfpageswasm).replaceAll('%PDF_FONT%', out.pdffont).replaceAll('%BUILD_INFO%', buildInfo);
 for (const f of ['index.html', 'licenses.html', '404.html']) {
   writeFileSync(join(dist, f), fill(readFileSync(join(web, f), 'utf8')));
 }

@@ -247,5 +247,10 @@ export function createEdits(doc, PX, getPassword) {
     }
   }
 
-  return { forms, setField, addAnnot, removeAnnot, restoreAnnot, save };
+  /** 라틴 글자가 아닌 글 상자가 있는가(pdf.js가 모양 없이 저장한다 — 저장할 때 PDFium으로 모양을 넣는다, 4-3-4). */
+  function needsAppearance() {
+    return [...annots.values()].some((a) => a.kind === 'freetext' && /[^\n\x20-\x7e\u00a0-\u00ff]/.test(a.value.value));
+  }
+
+  return { forms, setField, addAnnot, removeAnnot, restoreAnnot, save, needsAppearance };
 }
