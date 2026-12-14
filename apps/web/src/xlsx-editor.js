@@ -42,6 +42,14 @@ const colPx = (w) => (w <= 0 ? 0 : Math.round(w * 7 + 5));   // 열 너비(글�
 const rowPx = (pt) => (pt <= 0 ? 0 : Math.round(pt * 4 / 3));
 const toHex = (c) => (c ? `#${c.toLowerCase()}` : null);
 const kOf = (r, c) => r * MAX_C + c;
+/** 위치를 style 객체로 준 <i> (HTML style 속성은 CSP가 막는다). */
+function box(text, pos, on = false) {
+  const i = document.createElement('i');
+  if (on) i.className = 'on';
+  for (const k in pos) i.style[k] = `${pos[k]}px`;
+  if (text) i.textContent = text;
+  return i;
+}
 
 /** 붙여 넣은 글(TSV, 따옴표로 싼 칸 안의 줄바꿈 허용) → 행 × 열 */
 export function parseTsv(text) {
@@ -331,10 +339,11 @@ export class XlsxEditor {
     Object.assign(this.pane.style, { width: `${W}px`, height: `${H}px` });
     this.colHdr.style.width = `${W}px`; this.rowHdr.style.height = `${H}px`;
     // 눈금선
-    const lines = [];
-    for (let c = v.c0; c <= v.c1 + 1 && c <= this.nC; c++) lines.push(`<i style="left:${this.colX[c] + ox - 1}px;top:0;width:1px;height:${H}px"></i>`);
-    for (let r = v.r0; r <= v.r1 + 1 && r <= this.nR; r++) lines.push(`<i style="top:${this.rowY[r] + oy - 1}px;left:0;height:1px;width:${W}px"></i>`);
-    this.lines.innerHTML = lines.join('');
+    // CSP(style-src 'self')는 HTML의 style 속성을 막으므로 요소를 만들고 style 객체로 위치를 준다
+    const lines = document.createDocumentFragment();
+    for (let c = v.c0; c <= v.c1 + 1 && c <= this.nC; c++) lines.append(box('', { left: this.colX[c] + ox - 1, top: 0, width: 1, height: H }));
+    for (let r = v.r0; r <= v.r1 + 1 && r <= this.nR; r++) lines.append(box('', { top: this.rowY[r] + oy - 1, left: 0, height: 1, width: W }));
+    this.lines.replaceChildren(lines);
     // 병합
     const covered = new Set(), frag = document.createDocumentFragment();
     for (const g of this.info.merges) {
@@ -355,12 +364,12 @@ export class XlsxEditor {
     this.cellsEl.replaceChildren(frag);
     // 머리글
     const sr0 = Math.min(this.sel.r, this.sel.ar), sr1 = Math.max(this.sel.r, this.sel.ar), sc0 = Math.min(this.sel.c, this.sel.ac), sc1 = Math.max(this.sel.c, this.sel.ac);
-    const ch = [];
-    for (let c = v.c0; c <= v.c1; c++) { const w = this.colX[c + 1] - this.colX[c]; if (w) ch.push(`<i class="${c >= sc0 && c <= sc1 ? 'on' : ''}" style="left:${this.colX[c] + ox}px;width:${w}px">${colName(c)}</i>`); }
-    this.colHdr.innerHTML = ch.join('');
-    const rh = [];
-    for (let r = v.r0; r <= v.r1; r++) { const h = this.rowY[r + 1] - this.rowY[r]; if (h) rh.push(`<i class="${r >= sr0 && r <= sr1 ? 'on' : ''}" style="top:${this.rowY[r] + oy}px;height:${h}px">${r + 1}</i>`); }
-    this.rowHdr.innerHTML = rh.join('');
+    const ch = document.createDocumentFragment();
+    for (let c = v.c0; c <= v.c1; c++) { const w = this.colX[c + 1] - this.colX[c]; if (w) ch.append(box(colName(c), { left: this.colX[c] + ox, width: w }, c >= sc0 && c <= sc1)); }
+    this.colHdr.replaceChildren(ch);
+    const rh = document.createDocumentFragment();
+    for (let r = v.r0; r <= v.r1; r++) { const h = this.rowY[r + 1] - this.rowY[r]; if (h) rh.append(box(String(r + 1), { top: this.rowY[r] + oy, height: h }, r >= sr0 && r <= sr1)); }
+    this.rowHdr.replaceChildren(rh);
     // 선택
     const box = (el, r0, c0, r1, c1) => {
       const m = this.#mergeAt(r0, c0);
