@@ -43,7 +43,7 @@ const rowPx = (pt) => (pt <= 0 ? 0 : Math.round(pt * 4 / 3));
 const toHex = (c) => (c ? `#${c.toLowerCase()}` : null);
 const kOf = (r, c) => r * MAX_C + c;
 /** 위치를 style 객체로 준 <i> (HTML style 속성은 CSP가 막는다). */
-function box(text, pos, on = false) {
+function posEl(text, pos, on = false) {
   const i = document.createElement('i');
   if (on) i.className = 'on';
   for (const k in pos) i.style[k] = `${pos[k]}px`;
@@ -341,8 +341,8 @@ export class XlsxEditor {
     // 눈금선
     // CSP(style-src 'self')는 HTML의 style 속성을 막으므로 요소를 만들고 style 객체로 위치를 준다
     const lines = document.createDocumentFragment();
-    for (let c = v.c0; c <= v.c1 + 1 && c <= this.nC; c++) lines.append(box('', { left: this.colX[c] + ox - 1, top: 0, width: 1, height: H }));
-    for (let r = v.r0; r <= v.r1 + 1 && r <= this.nR; r++) lines.append(box('', { top: this.rowY[r] + oy - 1, left: 0, height: 1, width: W }));
+    for (let c = v.c0; c <= v.c1 + 1 && c <= this.nC; c++) lines.append(posEl('', { left: this.colX[c] + ox - 1, top: 0, width: 1, height: H }));
+    for (let r = v.r0; r <= v.r1 + 1 && r <= this.nR; r++) lines.append(posEl('', { top: this.rowY[r] + oy - 1, left: 0, height: 1, width: W }));
     this.lines.replaceChildren(lines);
     // 병합
     const covered = new Set(), frag = document.createDocumentFragment();
@@ -365,10 +365,10 @@ export class XlsxEditor {
     // 머리글
     const sr0 = Math.min(this.sel.r, this.sel.ar), sr1 = Math.max(this.sel.r, this.sel.ar), sc0 = Math.min(this.sel.c, this.sel.ac), sc1 = Math.max(this.sel.c, this.sel.ac);
     const ch = document.createDocumentFragment();
-    for (let c = v.c0; c <= v.c1; c++) { const w = this.colX[c + 1] - this.colX[c]; if (w) ch.append(box(colName(c), { left: this.colX[c] + ox, width: w }, c >= sc0 && c <= sc1)); }
+    for (let c = v.c0; c <= v.c1; c++) { const w = this.colX[c + 1] - this.colX[c]; if (w) ch.append(posEl(colName(c), { left: this.colX[c] + ox, width: w }, c >= sc0 && c <= sc1)); }
     this.colHdr.replaceChildren(ch);
     const rh = document.createDocumentFragment();
-    for (let r = v.r0; r <= v.r1; r++) { const h = this.rowY[r + 1] - this.rowY[r]; if (h) rh.append(box(String(r + 1), { top: this.rowY[r] + oy, height: h }, r >= sr0 && r <= sr1)); }
+    for (let r = v.r0; r <= v.r1; r++) { const h = this.rowY[r + 1] - this.rowY[r]; if (h) rh.append(posEl(String(r + 1), { top: this.rowY[r] + oy, height: h }, r >= sr0 && r <= sr1)); }
     this.rowHdr.replaceChildren(rh);
     // 선택
     const box = (el, r0, c0, r1, c1) => {
