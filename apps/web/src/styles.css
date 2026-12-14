@@ -189,6 +189,26 @@ body[data-edit-zone] .edit-panel:not([data-panel="format"]):not([data-panel="vie
 .sel { position: absolute; background: color-mix(in srgb, var(--accent) 32%, transparent); }
 body[data-editing] .page { cursor: text; }
 body[data-editing] .page > img { user-select: none; }
+/* PDF 주석·폼 편집(4-3-2): 편집 층은 글 층처럼 쪽 px 크기로 놓고 --zoom으로 늘린다. 글 층 위에 있지만 평소에는 누름을 통과시킨다 */
+body[data-editing="pdf"] .page { cursor: auto; }
+.pdf-edit-layer { position: absolute; left: 0; top: 0; z-index: 2; transform-origin: 0 0; transform: scale(var(--zoom, 1)); pointer-events: none; }
+body[data-pdf-tool="ink"] .pdf-edit-layer, body[data-pdf-tool="text"] .pdf-edit-layer { pointer-events: auto; cursor: crosshair; touch-action: none; }
+body[data-pdf-tool="highlight"] .text-layer > span, body[data-pdf-tool="note"] .text-layer > span { cursor: text; }
+.pdf-ink-preview { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+/* 폼 칸: 값은 쪽 그림에 그려지므로 평소에는 투명하고, 고르거나 쓸 때만 보인다 */
+.pdf-field { position: absolute; box-sizing: border-box; margin: 0; padding: 0 2px; border: 0; border-radius: 0; background: transparent; color: transparent; caret-color: #000;
+  font-family: Helvetica, Arial, sans-serif; line-height: 1.15; resize: none; pointer-events: auto; outline: 1px dashed transparent; }
+.pdf-field:hover { outline-color: color-mix(in srgb, var(--accent) 70%, transparent); }
+.pdf-field:focus, .pdf-field:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+input.pdf-field[type="text"]:focus, textarea.pdf-field:focus, select.pdf-field:focus { background: #fff; color: #000; }
+input.pdf-check, input.pdf-radio { appearance: none; -webkit-appearance: none; cursor: pointer; }
+select.pdf-field { appearance: none; -webkit-appearance: none; cursor: pointer; }
+select.pdf-field option { color: #000; background: #fff; }
+body[data-pdf-tool="ink"] .pdf-field, body[data-pdf-tool="text"] .pdf-field, body[data-pdf-tool="erase"] .pdf-field { pointer-events: none; }
+/* 지우기 도구: 이번에 넣은 주석 위에 누를 상자 */
+.pdf-annot-box { position: absolute; box-sizing: border-box; margin: 0; padding: 0; border: 2px dashed var(--danger, #d33); background: color-mix(in srgb, var(--danger, #d33) 10%, transparent); cursor: pointer; pointer-events: auto; }
+.pdf-annot-box:hover, .pdf-annot-box:focus-visible { background: color-mix(in srgb, var(--danger, #d33) 22%, transparent); }
+.pdf-note-mark { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -2px; border-radius: 3px 3px 3px 0; background: #f5c400; box-shadow: 0 1px 2px rgb(0 0 0 / .35); pointer-events: auto; cursor: help; }
 body[data-dirty] .file-name::after { content: " ●"; color: var(--accent); }
 .dialog-list { margin: 0 0 4px; padding-left: 18px; display: grid; gap: 6px; max-width: 46ch; }
 @media (prefers-reduced-motion: reduce) { .caret { animation: none; } }

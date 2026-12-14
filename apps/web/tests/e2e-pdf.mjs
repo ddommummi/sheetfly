@@ -1,7 +1,8 @@
-// E2E(PDF, 4-3-1): tests/fixtures의 PDF를 실제 Chromium에서 (CSP 헤더 포함) 열어 사용자 시나리오를 검증한다.
+// E2E(PDF, 4-3-1·4-3-2): tests/fixtures의 PDF를 실제 Chromium에서 (CSP 헤더 포함) 열어 사용자 시나리오를 검증한다.
 //   node tests/e2e-pdf.mjs        (먼저 npm run build)
 // 확인하는 것: 열기·쪽 크기·쪽 이동, 확대하면 더 큰 그림으로 다시 그림, 찾기 강조, 글 선택·복사, 인쇄(쪽 크기 섞임),
 //   열기 암호, 머리만 PDF인 파일, 글꼴을 넣지 않은 한국어(CMap을 우리 사이트에서 받음), 엔진 멈춤 감시, 외부 요청·CSP 위반·페이지 오류 0.
+//   4-3-2: 편집 단추, 형광펜(글 선택)·메모·글 상자·손글씨, 되돌리기, 폼 채우기, 다른 이름으로 저장(원본 앞부분 그대로, 다시 열어 확인).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -15,11 +16,12 @@ before(async () => { ({ server, url } = await startServer(0)); browser = await l
 after(async () => { await browser?.close(); server?.close(); });
 
 async function newPage() {
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, acceptDownloads: true });
   const page = await ctx.newPage();
   page.__rec = instrument(page, url);
   page.__ctx = ctx;
   await page.addInitScript(() => {
+    delete window.showSaveFilePicker;   // 헤드리스는 저장 위치 선택창에 응답하지 않는다: 다운로드 경로
     window.__prints = [];
     window.print = () => {
       const root = document.getElementById('print-root');
@@ -57,12 +59,12 @@ async function waitText(page, i, re) {
   await page.waitForFunction(({ i, src }) => new RegExp(src).test(document.querySelectorAll('.page')[i]?.querySelector('.text-layer')?.textContent || ''), { i, src: re.source }, { timeout: 30000 });
 }
 
-test('PDF 열기: 쪽 수, 쪽 크기(A4 세로·가로·돌린 쪽), PNG 쪽, 편집 단추 없음, 안내 문구 없음', async () => {
+test('PDF 열기: 쪽 수, 쪽 크기(A4 세로·가로·돌린 쪽), PNG 쪽, 편집 단추, 안내 문구 없음', async () => {
   const page = await newPage();
   await openPdf(page, '시험.pdf', fx('sample.pdf'));
   assert.equal(await page.locator('.page').count(), 3);
   assert.match(await page.locator('#page-total').innerText(), /3/);
-  assert.equal(await page.locator('#edit-btn').isHidden(), true, 'PDF는 읽기 전용');
+  assert.equal(await page.locator('#edit-btn').isVisible(), true, 'PDF도 편집(주석·폼) 단추가 있다');
   assert.equal(await page.locator('#doc-note').isHidden(), true);
   const ratios = await page.evaluate(() => [...document.querySelectorAll('.page')].map((p) => { const r = p.getBoundingClientRect(); return r.height / r.width; }));
   const a4 = 841.8898 / 595.2756;
@@ -76,6 +78,7 @@ test('PDF 열기: 쪽 수, 쪽 크기(A4 세로·가로·돌린 쪽), PNG 쪽, �
   const reqs = await done(page);
   assert.ok(reqs.some((u) => /\/assets\/pdfworker-[\w-]+\.js$/.test(u)), 'PDF 엔진은 PDF를 열 때 받는다');
   assert.ok(!reqs.some((u) => /docxworker|docx-/.test(u)), 'DOCX 엔진은 받지 않는다');
+  assert.ok(!reqs.some((u) => /pdfeditor-/.test(u)), 'PDF 편집 화면 코드는 편집을 켤 때 받는다');
 });
 
 test('확대: 배율이 크게 바뀌면 더 큰 그림으로 다시 그리고, 글 층은 같은 자리에 늘어난다', async () => {
@@ -197,5 +200,150 @@ test('엔진 멈춤: 그리기가 끝나지 않는 PDF는 멈춤 감시가 Worke
   assert.match(await page.locator('#error-text').innerText(), /응답하지 않아/);
   await openPdf(page, 'a.pdf', fx('sample.pdf'));
   assert.equal(await page.locator('.page').count(), 3);
+  await done(page);
+});
+
+// ── 주석·폼 편집(4-3-2) ─────────────────────────────────────────────────
+const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
+async function reopen(bytes) {
+  const t = getDocument({ data: bytes.slice(), verbosity: 0 }); const d = await t.promise;
+  const pages = [];
+  for (let i = 1; i <= d.numPages; i++) pages.push(await (await d.getPage(i)).getAnnotations());
+  await t.destroy();
+  return pages;
+}
+async function startPdfEdit(page) {
+  await page.click('#edit-btn');
+  await page.waitForSelector('#edit-bar:not([hidden]) [role="toolbar"]', { timeout: 30000 });
+  await page.waitForFunction(() => document.body.dataset.editing === 'pdf' && document.querySelector('.pdf-edit-layer'), null, { timeout: 30000 });
+}
+const tool = (page, label) => page.click(`#edit-bar button[aria-label^="${label}:"]`);
+async function waitStatus(page, re) {
+  await page.waitForFunction((src) => new RegExp(src).test(document.getElementById('status').textContent), re.source, { timeout: 30000 });
+}
+async function savePdf(page) {
+  const dl = page.waitForEvent('download', { timeout: 30000 });
+  await page.click('#edit-bar .btn.primary');
+  const d = await dl;
+  await waitStatus(page, /저장했습니다/);
+  return { bytes: new Uint8Array(readFileSync(await d.path())), name: d.suggestedFilename() };
+}
+const startsWith = (a, b) => a.length >= b.length && b.every((x, i) => a[i] === x);
+/** 쪽 좌표(px) → 화면 좌표. */
+async function at(page, i, x, y) {
+  const box = await page.locator('.page').nth(i).boundingBox();
+  const z = await page.evaluate((i) => { const p = document.querySelectorAll('.page')[i]; return p.getBoundingClientRect().width / p.offsetWidth; }, i);
+  return [box.x + x * z, box.y + y * z];
+}
+
+test('주석: 글을 골라 형광펜, 글 상자, 손글씨, 되돌리기·다시 실행, 저장하면 원본 뒤에 덧붙는다', async () => {
+  const page = await newPage();
+  const orig = new Uint8Array(fx('sample.pdf'));
+  await openPdf(page, '시험.pdf', fx('sample.pdf'));
+  await waitText(page, 0, /정보화팀/);
+  await startPdfEdit(page);
+  // 형광펜: 글을 먼저 고르고 단추를 누른다
+  await page.evaluate(() => {
+    const span = [...document.querySelectorAll('.page .text-layer span')].find((s) => /정보화팀/.test(s.textContent));
+    const r = document.createRange(); r.selectNodeContents(span);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+  });
+  await tool(page, '형광펜');
+  await waitStatus(page, /형광펜을 칠했습니다/);
+  assert.equal(await page.evaluate(() => document.body.hasAttribute('data-dirty')), true);
+  // 글 상자: 도구를 켜고 쪽을 누른 뒤 글을 넣는다
+  await tool(page, '글 상자');
+  await page.mouse.click(...await at(page, 0, 120, 900));
+  await page.waitForSelector('dialog[open] textarea', { timeout: 10000 });
+  await page.fill('dialog[open] textarea', '검토했습니다 OK');
+  await page.click('dialog[open] .btn.primary');
+  await waitStatus(page, /글 상자를 넣었습니다/);
+  // 손글씨: 끌어서 그린다
+  await tool(page, '손글씨');
+  const [sx, sy] = await at(page, 0, 150, 760);
+  await page.mouse.move(sx, sy); await page.mouse.down();
+  for (let k = 1; k <= 10; k++) await page.mouse.move(sx + k * 12, sy + (k % 2) * 15);
+  await page.mouse.up();
+  await waitStatus(page, /손글씨를 넣었습니다/);
+  // 되돌리기·다시 실행(도구줄 밖에서 단축키)
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+z'); await waitStatus(page, /되돌렸습니다/);
+  await page.keyboard.press('Control+y'); await waitStatus(page, /다시 실행했습니다/);
+  const { bytes, name } = await savePdf(page);
+  assert.equal(name, '시험 (편집).pdf');
+  assert.ok(startsWith(bytes, orig), '원본 바이트가 저장본 앞에 그대로 있다');
+  const a = (await reopen(bytes))[0].map((x) => x.subtype);
+  assert.deepEqual(a.filter((t) => t !== 'Link').sort(), ['FreeText', 'Highlight', 'Ink']);
+  const ft = (await reopen(bytes))[0].find((x) => x.subtype === 'FreeText');
+  assert.equal(ft.contentsObj.str, '검토했습니다 OK');
+  assert.equal(await page.evaluate(() => document.body.hasAttribute('data-dirty')), false, '저장하면 깨끗해진다');
+  const reqs = await done(page);
+  assert.ok(reqs.some((u) => /\/assets\/pdfeditor-[\w-]+\.js$/.test(u)), '편집 화면 코드는 편집을 켤 때 받는다');
+});
+
+test('주석: 지우기 도구로 이번에 넣은 주석을 지우고, 되돌리면 다시 생긴다', async () => {
+  const page = await newPage();
+  await openPdf(page, 'b.pdf', fx('sample.pdf'));
+  await startPdfEdit(page);
+  await tool(page, '손글씨');
+  const [sx, sy] = await at(page, 0, 300, 300);
+  await page.mouse.move(sx, sy); await page.mouse.down();
+  for (let k = 1; k <= 6; k++) await page.mouse.move(sx + k * 15, sy + k * 10);
+  await page.mouse.up();
+  await waitStatus(page, /손글씨를 넣었습니다/);
+  await tool(page, '지우기');
+  await page.waitForSelector('.pdf-annot-box', { timeout: 10000 });
+  await page.click('.pdf-annot-box');
+  await waitStatus(page, /주석을 지웠습니다/);
+  assert.equal(await page.locator('.pdf-annot-box').count(), 0);
+  await page.keyboard.press('Control+z'); await waitStatus(page, /되돌렸습니다/);
+  await page.waitForSelector('.pdf-annot-box', { timeout: 10000 });
+  const { bytes } = await savePdf(page);
+  assert.deepEqual((await reopen(bytes))[0].map((x) => x.subtype).filter((t) => t !== 'Link'), ['Ink']);
+  await done(page);
+});
+
+test('폼: 글·체크·라디오·목록 칸을 채우고 저장하면 값이 남는다, 읽기 전용 칸은 건드리지 않는다', async () => {
+  const page = await newPage();
+  const orig = new Uint8Array(fx('form.pdf'));
+  await openPdf(page, '신청서.pdf', fx('form.pdf'));
+  await startPdfEdit(page);
+  await page.waitForSelector('.pdf-field[aria-label="name"]', { timeout: 30000 });
+  assert.equal(await page.locator('.pdf-field[aria-label="locked"]').count(), 0, '읽기 전용 칸은 입력란을 만들지 않는다');
+  await page.fill('.pdf-field[aria-label="name"]', '김동욱');
+  await page.locator('.pdf-field[aria-label="name"]').press('Tab');
+  await page.fill('.pdf-field[aria-label="notes"]', '첫 줄\n둘째 줄');
+  await page.locator('.pdf-field[aria-label="notes"]').press('Tab');
+  await page.check('.pdf-field[aria-label="agree"]');
+  await page.locator('.pdf-field[aria-label="size"]').first().check();
+  await page.selectOption('.pdf-field[aria-label="city"]', 'Busan');
+  await page.waitForFunction(() => document.body.hasAttribute('data-dirty'));
+  // 되돌리기는 마지막 칸 값부터
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press('Control+z'); await waitStatus(page, /되돌렸습니다/);
+  assert.equal(await page.locator('.pdf-field[aria-label="city"]').inputValue(), 'Seoul');
+  await page.keyboard.press('Control+y'); await waitStatus(page, /다시 실행했습니다/);
+  assert.equal(await page.locator('.pdf-field[aria-label="city"]').inputValue(), 'Busan');
+  const { bytes } = await savePdf(page);
+  assert.ok(startsWith(bytes, orig));
+  const f = Object.fromEntries((await reopen(bytes))[0].filter((a) => a.fieldName && !a.radioButton).map((a) => [a.fieldName, a.fieldValue]));
+  assert.equal(f.name, '김동욱'); assert.equal(f.notes, '첫 줄\n둘째 줄'); assert.equal(f.agree, 'Yes');
+  assert.deepEqual(f.city, ['Busan']); assert.equal(f.locked, 'read only');
+  assert.ok((await reopen(bytes))[0].filter((a) => a.radioButton).every((a) => a.fieldValue === 'S'), '라디오는 S');
+  await done(page);
+});
+
+test('편집 중 다른 문서를 열면 저장하지 않은 변경을 묻는다', async () => {
+  const page = await newPage();
+  await openPdf(page, 'c.pdf', fx('form.pdf'));
+  await startPdfEdit(page);
+  await page.waitForSelector('.pdf-field[aria-label="agree"]', { timeout: 30000 });
+  await page.check('.pdf-field[aria-label="agree"]');
+  await page.waitForFunction(() => document.body.hasAttribute('data-dirty'));
+  await send(page, 'd.pdf', fx('sample.pdf'));
+  await page.waitForSelector('dialog[open]', { timeout: 10000 });
+  assert.match(await page.locator('dialog[open]').innerText(), /저장하지 않은 변경/);
+  await page.click('dialog[open] [data-no]');
+  assert.equal(await page.locator('#file-name').innerText(), 'c.pdf', '계속 편집하면 문서가 그대로');
   await done(page);
 });
