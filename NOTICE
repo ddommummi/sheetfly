@@ -30,6 +30,16 @@ This product includes software from:
   Loaded only when the page organizer applies changes. The PDFium build includes FreeType (FTL), Anti-Grain Geometry 2.3,
   Little CMS (MIT), OpenJPEG (BSD-2-Clause), libjpeg-turbo (IJG and BSD-3-Clause), zlib and libpng.
   Full license texts: licenses/pdfium-*.txt; THIRD_PARTY_LICENSES section 8.
+  Also used, loaded the same way, for PDF content editing (text, images, area erase, text markup).
+
+- Nanum Gothic Regular font — Copyright (c) 2010, NHN Corporation — SIL Open Font License 1.1
+  (Reserved Font Names: Nanum, Naver Nanum, NanumGothic, Naver NanumGothic, NanumMyeongjo, Naver NanumMyeongjo,
+  NanumBrush, Naver NanumBrush, NanumPen, Naver NanumPen)
+  https://github.com/google/fonts/tree/main/ofl/nanumgothic
+  Redistributed unmodified at apps/web/fonts/NanumGothic-Regular.ttf and served as /assets/pdffont-<hash>.ttf,
+  loaded only when PDF content editing needs characters the original font lacks. Subsets that Sheetfly embeds
+  in edited PDFs are renamed "SheetflyKR" (no Reserved Font Name) and keep the copyright and OFL notice in their name table.
+  Full license text: licenses/NanumGothic-OFL.txt; THIRD_PARTY_LICENSES section 9.
 
 - svg2pdf (vendored inside rhwp at third_party/rhwp/vendor/svg2pdf, with rhwp patches) — MIT OR Apache-2.0
   Full license texts: licenses/svg2pdf-LICENSE-MIT.txt, licenses/svg2pdf-LICENSE-APACHE.txt,

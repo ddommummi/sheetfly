@@ -110,3 +110,6 @@ export function apply(P, sources, plan) {
     for (const p of heap) M.wasmExports.free(p);
   }
 }
+
+// 내용 편집(4-3-4)도 같은 지연 로딩 묶음에 넣는다(PDFium을 한 번만 띄운다)
+export { probe, edit, freeTextAppearance, squash, CLIMIT } from './content.js';

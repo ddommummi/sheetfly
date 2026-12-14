@@ -1,6 +1,8 @@
 // PDF 주석·폼 편집 화면(4-3-2, D-063). PDF에서 "편집"을 누를 때만 불러온다(지연 로딩).
 // 문서와 편집 내용은 PDF Worker(src/pdf/edit.js)가 갖고, 여기서는 도구줄, 쪽 위의 편집 층(폼 칸·손글씨 미리보기·지우개 상자),
 // 되돌리기, 저장을 맡는다. 쪽 그림(PNG)은 Worker가 편집 내용을 넣어 다시 그린다.
+// 내용 편집(4-3-4, D-066): 글 고치기·새 글·그림·영역 지우기·밑줄·취소선·원래 주석 옮기기는 Worker의 PDFium이 파일 자체를 고친다.
+// 결과는 쪽 정리처럼 문서를 통째로 바꾸고(되돌리기는 같은 사본 기록), 화면은 쪽을 다시 그린다.
 // 인터페이스는 HWP/DOCX 편집기(editor.js)와 같다: start · stop · dispose · dirty · active · confirmSlow · confirmDiscard.
 import { askForm } from './ed-ui.js';
 import { openOrganizer } from './pdf/organizer.js';
@@ -16,6 +18,36 @@ const T = {
     ink: ['손글씨', '쪽 위에 펜으로 그립니다'],
     erase: ['지우기', '이번에 넣은 주석을 눌러 지웁니다'],
   },
+  // 내용 편집(4-3-4): 문서 내용 자체를 고친다
+  ctools: {
+    editText: ['글 고치기', '쪽의 글 한 줄을 눌러 고치거나 지웁니다'],
+    addContent: ['새 글', '누른 자리에 글을 문서 내용으로 써 넣습니다'],
+    image: ['그림', '빈 곳을 누르면 그림을 넣고, 그림을 누르면 바꾸거나 지우고, 끌면 옮깁니다'],
+    area: ['영역 지우기', '끌어서 고른 곳의 글과 그림을 문서에서 없앱니다'],
+    underline: ['밑줄', '글을 고르면 밑줄을 긋습니다'],
+    strike: ['취소선', '글을 고르면 취소선을 긋습니다'],
+    annot: ['주석 옮기기', '문서에 있던 주석을 끌어 옮기거나 눌러 지웁니다'],
+  },
+  contentGroup: '내용 고치기',
+  contentScope: '내용을 고친 새 PDF로 저장합니다(원본 파일은 그대로)',
+  contentWorking: '고치는 중…',
+  contentDone: { editLine: '글을 고쳤습니다.', editLineFont: '글을 고쳤습니다. 원래 글꼴에 없는 글자가 있어 그 줄은 나눔고딕으로 다시 썼습니다.', removeObj: '지웠습니다.',
+    addText: '글을 넣었습니다.', addImage: '그림을 넣었습니다.', replaceImage: '그림을 바꿨습니다.', moveObj: '옮겼습니다.', erase: '고른 영역을 지웠습니다.',
+    markup: { underline: '밑줄을 그었습니다.', strikeout: '취소선을 그었습니다.' }, moveAnnot: '주석을 옮겼습니다.', removeAnnot: '주석을 지웠습니다.' },
+  contentLocked: '작성자가 내용 고치기를 막아 둔 문서라 고칠 수 없습니다.',
+  contentScan: '스캔한 쪽의 글(그림 위에 숨긴 글)이라 고칠 수 없습니다.',
+  contentStale: '그 사이에 문서가 바뀌었습니다. 다시 눌러 주세요.',
+  contentMissing: (c) => `넣을 수 있는 글꼴에 없는 글자가 있습니다${c ? `: ${c}` : ''}.`,
+  noLine: '여기에는 고칠 글이 없습니다. 글 위를 눌러 주세요.',
+  noAnnot: '여기에는 옮길 수 있는 주석이 없습니다.',
+  fixedAnnot: '폼 칸과 링크는 옮기거나 지우지 않습니다.',
+  lineTitle: '글 고치기', lineLabel: '이 줄의 글', lineHint: '비우면 줄을 지웁니다. 원래 글꼴에 없는 글자를 쓰면 그 줄은 나눔고딕으로 다시 씁니다.',
+  newTitle: '새 글', newHint: '문서 내용으로 들어갑니다. 한국어는 나눔고딕으로 씁니다.',
+  imgTitle: '그림 넣기', imgLabel: '그림 파일(PNG·JPEG)', imgEditTitle: '그림', imgAction: '할 일',
+  imgActions: [['replace', '다른 그림으로 바꾸기'], ['remove', '지우기']], imgBad: 'PNG나 JPEG 그림만 넣을 수 있습니다(30MB까지).',
+  areaTitle: '고른 영역을 지울까요?', areaBody: ['고른 곳 안의 글과 그림은 문서에서 없어집니다. 겹쳐 걸친 선과 도형은 남을 수 있습니다.', '되돌리기로 되살릴 수 있습니다.'], areaYes: '지우기',
+  annotTitle: '이 주석을 지울까요?', annotBody: ['문서에 원래 있던 주석입니다. 되돌리기로 되살릴 수 있습니다.'], annotYes: '지우기',
+  appearanceFailed: '저장했지만 한국어 글 상자의 모양을 넣지 못해 다른 PDF 프로그램에서는 글 상자 글이 보이지 않을 수 있습니다.',
   color: '색', width: '펜 굵기', widths: [['2', '가늘게'], ['4', '보통'], ['8', '굵게']],
   save: '저장', saveTitle: '다른 이름으로 저장 (Ctrl+S)', scope: '원본은 그대로 두고 주석·폼 값을 덧붙여 저장합니다',
   pages: ['쪽 정리', '쪽을 합치고 나누고 돌리고 순서를 바꿉니다'],
@@ -35,7 +67,10 @@ const T = {
   discardBody: '이 문서를 닫으면 저장하지 않은 주석과 폼 값이 사라집니다.',
   saveName: 'PDF 문서',
 };
-const COLORS = { highlight: '#ffeb00', note: '#ffeb00', text: '#000000', ink: '#e00000' };
+const COLORS = { highlight: '#ffeb00', note: '#ffeb00', text: '#000000', ink: '#e00000', addContent: '#000000', underline: '#e00000', strike: '#e00000' };
+const SELECT_TOOLS = new Set(['highlight', 'note', 'underline', 'strike']);
+const LAYER_TOOLS = new Set(['ink', 'text', 'editText', 'addContent', 'image', 'area', 'annot']);
+const IMAGE_MAX = 30 * 1024 * 1024;
 
 const svgIcon = (d) => `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const ICON = {
@@ -48,6 +83,13 @@ const ICON = {
   ink: svgIcon('M2 12c2-5 4-7 5-5s0 5 2 4 3-6 5-7'),
   erase: svgIcon('M6 13.5h8M2.5 9.5l6-6 5 5-5 5h-3z'),
   pages: svgIcon('M2.5 2.5h4.5v5H2.5zM9 2.5h4.5v5H9zM2.5 9.5h4.5v4H2.5zM9 9.5h4.5v4H9z'),
+  editText: svgIcon('M2.5 4h7M2.5 7.5h5M2.5 11h3M9 13.5l.5-2.5 4-4 2 2-4 4z'),
+  addContent: svgIcon('M2.5 3.5h8M6.5 3.5v9.5M12 9v5M9.5 11.5h5'),
+  image: svgIcon('M2 3h12v10H2zM2 11l3.5-3.5 3 3 2-2 3.5 3.5M10.5 6.2h.1'),
+  area: svgIcon('M2.5 2.5h3M8 2.5h3M13.5 2.5v3M13.5 8v3M2.5 5v3M2.5 10.5v3h3M8 13.5h3M5 6l6 4M11 6l-6 4'),
+  underline: svgIcon('M4 2.5v5a4 4 0 008 0v-5M3 14h10'),
+  strike: svgIcon('M2.5 8h11M11 4.5C10.5 3 9.4 2.5 8 2.5 6.3 2.5 5 3.3 5 4.8c0 1 .7 1.6 1.7 2M5 11.2c.5 1.5 1.6 2.3 3.2 2.3 1.8 0 3-.9 3-2.4'),
+  annot: svgIcon('M2.5 2.5h8v6h-4l-2.5 2.5V8.5h-1.5zM10 10.5l3.5 3.5M13.5 11v3h-3'),
 };
 const hex = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
 
@@ -138,6 +180,12 @@ export class PdfEditor {
       b.dataset.tool = k; b.setAttribute('aria-pressed', 'false');
       this.toolBtns[k] = b; tg.append(b);
     }
+    const cg = document.createElement('div'); cg.className = 'group'; cg.setAttribute('role', 'group'); cg.setAttribute('aria-label', T.contentGroup);
+    for (const [k, [label, title]] of Object.entries(T.ctools)) {
+      const b = this.#btn('ic', `${label}: ${title}`, () => this.#pickTool(k), `${ICON[k]}<span>${label}</span>`);
+      b.dataset.tool = k; b.setAttribute('aria-pressed', 'false');
+      this.toolBtns[k] = b; cg.append(b);
+    }
     this.colorIn = document.createElement('input');
     this.colorIn.type = 'color'; this.colorIn.className = 'edit-color'; this.colorIn.title = T.color; this.colorIn.setAttribute('aria-label', T.color);
     this.colorIn.addEventListener('input', () => { if (this.colors[this.tool]) this.colors[this.tool] = this.colorIn.value; });
@@ -151,7 +199,7 @@ export class PdfEditor {
     this.pagesBtn = this.#btn('ic', `${T.pages[0]}: ${T.pages[1]}`, () => this.organize(), `${ICON.pages}<span>${T.pages[0]}</span>`);
     this.pagesBtn.dataset.tool = 'pages';
     this.saveBtn = this.#btn('primary ic', T.saveTitle, () => this.save(), `${ICON.save}<span>${T.save}</span>`);
-    row.append(hg, tg, this.colorIn, this.widthSel, this.pagesBtn, cap, sp, this.saveBtn);
+    row.append(hg, tg, cg, this.colorIn, this.widthSel, this.pagesBtn, cap, sp, this.saveBtn);
     bar.append(row);
     this.#syncUndo();
   }
@@ -159,9 +207,9 @@ export class PdfEditor {
 
   /** 형광펜·메모 단추는 글이 골라져 있으면 바로 칠한다. 아니면 그 도구를 켠다. */
   #pickTool(k) {
-    if ((k === 'highlight' || k === 'note') && this.#selectionRects()) { this.#setTool(k); this.#markSelection(k); return; }
+    if (SELECT_TOOLS.has(k) && this.#selectionRects()) { this.#setTool(k); this.#markSelection(k); return; }
     this.#setTool(this.tool === k && k !== 'select' ? 'select' : k);
-    if (k === 'highlight' || k === 'note') this.status(T.tools[k][1]);
+    if (this.tool === k && k !== 'select') this.status((T.tools[k] ?? T.ctools[k])[1]);
   }
   #setTool(k) {
     this.tool = k;
@@ -349,6 +397,12 @@ export class PdfEditor {
     }
     window.getSelection()?.removeAllRanges();
     const color = hex(this.colors[kind]);
+    if (kind === 'underline' || kind === 'strike') {
+      // 밑줄·취소선(4-3-4)은 문서 안의 주석으로 바로 넣는다(PDFium이 모양까지 만든다)
+      const mark = kind === 'underline' ? 'underline' : 'strikeout';
+      for (const [page, rects] of byPage) await this.#content({ kind: 'markup', page, mark, rects, color });
+      return;
+    }
     await this.#addMany(kind, [...byPage].map(([page, rects], n) => ({ page, kind: 'highlight', rects, color, opacity: 0.4, note: n === 0 ? note : '' })), note);
   }
 
@@ -437,6 +491,147 @@ export class PdfEditor {
     }).catch((e) => { console.warn('removeAnnot', e); this.status(T.opFailed); });
   }
 
+  // ── 내용 편집(4-3-4) ─────────────────────────────────────────────
+  /** 편집 하나를 Worker에 보낸다. 문서가 통째로 바뀌므로 쪽 정리와 같이 화면·기록을 맞춘다. 성공하면 true. */
+  #content(op, done) {
+    this.status(T.contentWorking);
+    return this.#run(async () => {
+      const r = await this.#req('content', { op });
+      this.#replacePages(r, T.contentScope);
+      this.#push({ t: 'pages', history: r.history });
+      const msg = T.contentDone[op.kind];
+      this.status(done ?? (op.kind === 'markup' ? msg[op.mark] : op.kind === 'editLine' && r.info?.how === 'embedded' ? T.contentDone.editLineFont : msg));
+      return true;
+    }).catch((e) => {
+      console.warn('content', e);
+      const m = String(e?.message || '');
+      this.status(e?.code === 'content_locked' ? T.contentLocked : e?.code === 'content_scan' ? T.contentScan
+        : e?.code === 'font_missing' ? T.contentMissing(m.split(':').slice(1).join(':').trim())
+        : /stale/.test(m) ? T.contentStale : T.opFailed);
+      return false;
+    });
+  }
+  #probe(page, x, y) { return this.#run(() => this.#req('contentProbe', { page, x, y })); }
+
+  /** 누른 채 끌기. onMove(dx, dy)는 끄는 동안, 뗄 때 {dx, dy, moved}를 돌려준다(쪽 px). */
+  #drag(page, e, onMove) {
+    const layer = this.layers.get(page);
+    const [x0, y0] = this.#pagePoint(page, e);
+    layer.setPointerCapture(e.pointerId);
+    return new Promise((resolve) => {
+      let dx = 0, dy = 0, moved = false;
+      const move = (ev) => {
+        if (ev.pointerId !== e.pointerId) return;
+        const [x, y] = this.#pagePoint(page, ev);
+        dx = x - x0; dy = y - y0;
+        if (Math.hypot(dx, dy) >= 3) moved = true;
+        if (moved) onMove?.(dx, dy);
+      };
+      const up = (ev) => {
+        if (ev.pointerId !== e.pointerId) return;
+        layer.removeEventListener('pointermove', move); layer.removeEventListener('pointerup', up); layer.removeEventListener('pointercancel', up);
+        resolve({ x: x0, y: y0, dx, dy, moved: moved && ev.type === 'pointerup' });
+      };
+      layer.addEventListener('pointermove', move); layer.addEventListener('pointerup', up); layer.addEventListener('pointercancel', up);
+    });
+  }
+  /** 끄는 동안 보이는 점선 상자(쪽 px) */
+  #outline(page, cls = 'pdf-drag-box') {
+    const b = document.createElement('div'); b.className = cls; b.hidden = true;
+    this.layers.get(page).append(b);
+    return {
+      set: (x, y, w, h) => { b.hidden = false; Object.assign(b.style, { left: `${x}px`, top: `${y}px`, width: `${Math.max(1, w)}px`, height: `${Math.max(1, h)}px` }); },
+      remove: () => b.remove(),
+    };
+  }
+
+  async #editLine(page, x, y) {
+    const p = await this.#probe(page, x, y).catch(() => null);
+    if (!p?.line) { this.status(T.noLine); return; }
+    if (p.line.scan) { this.status(T.contentScan); return; }
+    const v = await askForm(T.lineTitle, [{ key: 'text', label: T.lineLabel, type: 'text', value: p.line.text, hint: T.lineHint }], { ok: T.ok, cancel: T.cancel });
+    if (!v || v.text === p.line.text) return;
+    if (!v.text.trim()) await this.#content({ kind: 'removeObj', page, ref: p.line.ref });
+    else await this.#content({ kind: 'editLine', page, ref: p.line.ref, text: v.text });
+  }
+
+  async #addContentText(page, x, y) {
+    const v = await askForm(T.newTitle, [
+      { key: 'text', label: T.textLabel, type: 'textarea', value: '', hint: T.newHint },
+      { key: 'size', label: T.sizeLabel, type: 'number', value: 12, min: 4, max: 144 },
+    ], { ok: T.ok, cancel: T.cancel });
+    if (!v || !v.text.trim()) return;
+    await this.#content({ kind: 'addText', page, x, y, size: v.size, color: hex(this.colors.addContent), text: v.text });
+  }
+
+  /** 고른 파일을 PNG·JPEG 바이트와 원래 크기로. 아니면 null. */
+  async #imageFile(file) {
+    if (!file || file.size > IMAGE_MAX) return null;
+    const data = new Uint8Array(await file.arrayBuffer());
+    const png = data[0] === 0x89 && data[1] === 0x50 && data[2] === 0x4e && data[3] === 0x47;
+    const jpg = data[0] === 0xff && data[1] === 0xd8;
+    if (!png && !jpg) return null;
+    try { const bm = await createImageBitmap(new Blob([data])); const r = { data, w: bm.width, h: bm.height }; bm.close?.(); return r; }
+    catch { return null; }
+  }
+
+  async #imageDown(page, e) {
+    const out = this.#outline(page);
+    let hit = null;
+    const probe = this.#probe(page, ...this.#pagePoint(page, e)).then((p) => { hit = p?.image ?? null; return hit; }).catch(() => null);
+    const g = await this.#drag(page, e, (dx, dy) => { if (hit) out.set(hit.rect[0] + dx, hit.rect[1] + dy, hit.rect[2], hit.rect[3]); });
+    out.remove();
+    const img = await probe;
+    if (img && g.moved) { await this.#content({ kind: 'moveObj', page, ref: img.ref, dx: g.dx, dy: g.dy }); return; }
+    if (g.moved) return;
+    if (img) {
+      const v = await askForm(T.imgEditTitle, [
+        { key: 'act', label: T.imgAction, type: 'select', value: 'replace', options: T.imgActions },
+        { key: 'file', label: T.imgLabel, type: 'file', accept: 'image/png,image/jpeg' },
+      ], { ok: T.ok, cancel: T.cancel });
+      if (!v) return;
+      if (v.act === 'remove') { await this.#content({ kind: 'removeObj', page, ref: img.ref }); return; }
+      const f = await this.#imageFile(v.file);
+      if (!f) { this.status(T.imgBad); return; }
+      await this.#content({ kind: 'replaceImage', page, ref: img.ref, data: f.data });
+      return;
+    }
+    const v = await askForm(T.imgTitle, [{ key: 'file', label: T.imgLabel, type: 'file', accept: 'image/png,image/jpeg' }], { ok: T.ok, cancel: T.cancel });
+    if (!v) return;
+    const f = await this.#imageFile(v.file);
+    if (!f) { this.status(T.imgBad); return; }
+    // 그림의 원래 크기(px = pt로 보고 쪽 px로), 쪽 너비의 절반·남은 자리 안으로 줄인다
+    const s = this.viewer.sizes[page];
+    const k = Math.min(1, (s.w * 0.5) / (f.w * PX), (s.w - g.x) / (f.w * PX), (s.h - g.y) / (f.h * PX));
+    const w = f.w * PX * k, h = f.h * PX * k;
+    if (w < 2 || h < 2) { this.status(T.opFailed); return; }
+    await this.#content({ kind: 'addImage', page, box: [g.x, g.y, w, h], data: f.data });
+  }
+
+  async #areaDown(page, e) {
+    const out = this.#outline(page, 'pdf-drag-box pdf-area-box');
+    const [x0, y0] = this.#pagePoint(page, e);
+    const box = (dx, dy) => [Math.min(x0, x0 + dx), Math.min(y0, y0 + dy), Math.abs(dx), Math.abs(dy)];
+    const g = await this.#drag(page, e, (dx, dy) => out.set(...box(dx, dy)));
+    if (!g.moved || Math.abs(g.dx) < 3 || Math.abs(g.dy) < 3) { out.remove(); return; }
+    const yes = await this.#ask(T.areaTitle, T.areaBody, T.areaYes, T.cancel);
+    out.remove();
+    if (yes) await this.#content({ kind: 'erase', page, box: box(g.dx, g.dy) });
+  }
+
+  async #annotDown(page, e) {
+    const out = this.#outline(page);
+    let hit = null;
+    const probe = this.#probe(page, ...this.#pagePoint(page, e)).then((p) => { hit = p?.annot ?? null; return hit; }).catch(() => null);
+    const g = await this.#drag(page, e, (dx, dy) => { if (hit?.movable) out.set(hit.rect[0] + dx, hit.rect[1] + dy, hit.rect[2], hit.rect[3]); });
+    out.remove();
+    const a = await probe;
+    if (!a) { if (!g.moved) this.status(T.noAnnot); return; }
+    if (!a.movable) { this.status(T.fixedAnnot); return; }
+    if (g.moved) { await this.#content({ kind: 'moveAnnot', page, ref: a.ref, dx: g.dx, dy: g.dy }); return; }
+    if (await this.#ask(T.annotTitle, T.annotBody, T.annotYes, T.cancel)) await this.#content({ kind: 'removeAnnot', page, ref: a.ref });
+  }
+
   // ── 되돌리기 ─────────────────────────────────────────────────────
   #push(op) { this.undoStack.push(op); this.redoStack = []; this.#setDirty(true); this.#syncUndo(); }
   undo() { return this.#step(this.undoStack, this.redoStack, true); }
@@ -504,14 +699,14 @@ export class PdfEditor {
   }
 
   /** 쪽이 통째로 바뀌었다(쪽 정리를 적용하거나 되돌림): 화면·편집 층·기록을 새 문서에 맞춘다. */
-  #replacePages(r) {
+  #replacePages(r, cap = T.pagesScope) {
     this.io?.disconnect(); this.io = null;
     for (const l of this.layers.values()) l.remove();
     this.layers.clear(); this.formsLoaded.clear();
     // 이번에 넣은 주석과 폼 값은 이제 파일 안에 있다(쪽과 함께 옮겨졌다). 주석·폼 되돌리기 기록은 비운다
     this.annots.clear(); this.gone.clear(); this.values.clear();
     for (const s of [this.undoStack, this.redoStack]) { const keep = s.filter((o) => o.t === 'pages'); s.length = 0; s.push(...keep); }
-    this.cap.textContent = T.pagesScope;
+    this.cap.textContent = cap;
     this.viewer.dropText?.();
     this.viewer.refresh(r.sizes, { from: 0 });
     if (this.active) this.#buildLayers();
@@ -526,12 +721,20 @@ export class PdfEditor {
       const layer = e.target.closest?.('.pdf-edit-layer');
       if (!layer || e.target !== layer) return;
       const page = Number(layer.dataset.page);
-      if (this.tool === 'ink') { e.preventDefault(); this.#inkDown(page, e); }
-      else if (this.tool === 'text') { e.preventDefault(); const [x, y] = this.#pagePoint(page, e); this.#addText(page, x, y); }
+      if (!LAYER_TOOLS.has(this.tool)) return;
+      e.preventDefault();
+      const [x, y] = this.#pagePoint(page, e);
+      if (this.tool === 'ink') this.#inkDown(page, e);
+      else if (this.tool === 'text') this.#addText(page, x, y);
+      else if (this.tool === 'editText') this.#editLine(page, x, y);
+      else if (this.tool === 'addContent') this.#addContentText(page, x, y);
+      else if (this.tool === 'image') this.#imageDown(page, e);
+      else if (this.tool === 'area') this.#areaDown(page, e);
+      else if (this.tool === 'annot') this.#annotDown(page, e);
     });
     // 형광펜·메모 도구: 글을 다 고르면(손을 떼면) 칠한다
     this.#on(document, 'pointerup', (e) => {
-      if (!this.active || (this.tool !== 'highlight' && this.tool !== 'note')) return;
+      if (!this.active || !SELECT_TOOLS.has(this.tool)) return;
       if (!e.target.closest?.('.pages')) return;
       setTimeout(() => { if (this.#selectionRects()) this.#markSelection(this.tool); }, 0);
     });
@@ -562,7 +765,7 @@ export class PdfEditor {
       const where = await this.#write(blob, `${this.fileName.replace(/\.pdf$/i, '')} (편집).pdf`);
       if (where === null) { this.status(T.saveCancelled); return; }
       this.#setDirty(false);
-      this.status(T.saved(where));
+      this.status(r.appearanceFailed ? `${T.saved(where)} ${T.appearanceFailed}` : T.saved(where));
     } catch (e) {
       console.warn('save', e);
       this.status(e?.code === 'save_failed' && /verify/.test(e.message) ? T.verifyFail : T.saveFailed);

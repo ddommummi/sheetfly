@@ -64,14 +64,18 @@ SOFTWARE.</pre>
     <p>PDF 쪽 정리(합치기·나누기·회전·순서)는 <a href="https://pdfium.googlesource.com/pdfium">PDFium</a>
       (Copyright 2014 PDFium Authors, BSD-3-Clause)의 WebAssembly 빌드인 @embedpdf/pdfium(Copyright (c) 2024 CloudPDF, Ji Chang, MIT License, 수정 없이 사용)으로 하며,
       쪽 정리를 적용할 때만 받습니다. 그 안에 든 FreeType(FTL), Anti-Grain Geometry 2.3, Little CMS(MIT), OpenJPEG(BSD-2-Clause),
-      libjpeg-turbo(IJG·BSD-3-Clause), zlib, libpng의 고지도 아래 파일에 있습니다.</p>
+      libjpeg-turbo(IJG·BSD-3-Clause), zlib, libpng의 고지도 아래 파일에 있습니다. PDF 내용 편집(글 고치기·그림·영역 지우기)도 같은 엔진을 같은 방식으로 씁니다.</p>
+    <p>PDF 내용 편집에서 원래 글꼴에 없는 글자를 쓸 때는 <a href="https://github.com/google/fonts/tree/main/ofl/nanumgothic">나눔고딕</a>
+      (Copyright (c) 2010 NHN Corporation, SIL Open Font License 1.1, 수정 없이 배포)을 그때만 받습니다. 문서에는 쓴 글자만 남긴 서브셋을 넣으며,
+      OFL의 예약 글꼴 이름 규정에 따라 그 서브셋의 글꼴 이름은 SheetflyKR로 바꾸고 저작권·라이선스 고지는 남깁니다. OFL 전문은 아래 THIRD_PARTY_LICENSES.txt 9절에 있습니다.</p>
     <ul>
       <li><a href="/THIRD_PARTY_LICENSES.txt">THIRD_PARTY_LICENSES.txt</a> — 서드파티 라이선스 전체</li>
       <li><a href="/NOTICE.txt">NOTICE.txt</a> — 출처·저작권 고지</li>
       <li><a href="/LICENSE.txt">LICENSE.txt</a> — Sheetfly 라이선스</li>
     </ul>
     <p class="muted">이 사이트는 글꼴 파일을 내려받지 않습니다. 문서의 글꼴은 사용 중인 기기에 설치된 글꼴로 표시되며, 없으면 대체 글꼴이 쓰입니다.
-      예외로, 글꼴을 넣지 않은 PDF를 열 때는 pdf.js의 표준 글꼴(Foxit)과 한중일 문자 대응표(CMap)를 이 사이트에서 필요한 만큼만 받습니다.</p>
+      예외로, 글꼴을 넣지 않은 PDF를 열 때는 pdf.js의 표준 글꼴(Foxit)과 한중일 문자 대응표(CMap)를 이 사이트에서 필요한 만큼만 받고,
+      PDF 내용 편집에서 원래 글꼴에 없는 글자를 쓸 때는 위의 나눔고딕을 받습니다.</p>
     <p class="muted">%BUILD_INFO%</p>
   </main>
 </body>

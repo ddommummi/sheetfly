@@ -15,13 +15,17 @@ export const pdfiumWasm = join(dirname(req.resolve('@embedpdf/pdfium')), 'pdfium
 /** 쪽 정리 몸통(PDFium 붙임). 시험에서는 원본 모듈을 바로 불러온다. */
 export const pagesModule = new URL('../src/pdf/pages.js', import.meta.url).href;
 
+/** 내용 편집(4-3-4) 글꼴(배포물에서는 pdffont-<hash>.ttf로 이름을 바꿔 낸다). */
+export const contentFont = join(web, 'fonts', 'NanumGothic-Regular.ttf');
+
 /** 배포물과 같은 자료 파일(scripts/pdf-data.mjs의 목록)만 내주는 작은 서버. 목록 밖(예: LiberationSans)은 404.
- * 쪽 정리 시험을 위해 /pdfedit.wasm(PDFium)도 내준다. */
+ * 쪽 정리·내용 편집 시험을 위해 /pdfedit.wasm(PDFium)과 /pdffont.ttf(나눔고딕)도 내준다. */
 export async function dataServer() {
   const allowed = new Set(pdfDataFiles().map(([d, f]) => `${d}/${f}`));
   const srv = createServer(async (rq, rs) => {
     const p = decodeURIComponent(new URL(rq.url, 'http://x').pathname).replace(/^\/+/, '');
     if (p === 'pdfedit.wasm') { rs.writeHead(200).end(await readFile(pdfiumWasm)); return; }
+    if (p === 'pdffont.ttf') { rs.writeHead(200).end(await readFile(contentFont)); return; }
     if (!allowed.has(p)) { rs.writeHead(404).end(); return; }
     try { const b = await readFile(join(pdfjsDir, p)); rs.writeHead(200).end(b); } catch { rs.writeHead(404).end(); }
   });

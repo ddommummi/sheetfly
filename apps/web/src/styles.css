@@ -192,8 +192,15 @@ body[data-editing] .page > img { user-select: none; }
 /* PDF 주석·폼 편집(4-3-2): 편집 층은 글 층처럼 쪽 px 크기로 놓고 --zoom으로 늘린다. 글 층 위에 있지만 평소에는 누름을 통과시킨다 */
 body[data-editing="pdf"] .page { cursor: auto; }
 .pdf-edit-layer { position: absolute; left: 0; top: 0; z-index: 2; transform-origin: 0 0; transform: scale(var(--zoom, 1)); pointer-events: none; }
-body[data-pdf-tool="ink"] .pdf-edit-layer, body[data-pdf-tool="text"] .pdf-edit-layer { pointer-events: auto; cursor: crosshair; touch-action: none; }
-body[data-pdf-tool="highlight"] .text-layer > span, body[data-pdf-tool="note"] .text-layer > span { cursor: text; }
+body[data-pdf-tool="ink"] .pdf-edit-layer, body[data-pdf-tool="text"] .pdf-edit-layer,
+body[data-pdf-tool="addContent"] .pdf-edit-layer, body[data-pdf-tool="area"] .pdf-edit-layer { pointer-events: auto; cursor: crosshair; touch-action: none; }
+/* 내용 편집(4-3-4): 글 고치기·그림·주석 옮기기는 누른 자리의 것을 고른다 */
+body[data-pdf-tool="editText"] .pdf-edit-layer { pointer-events: auto; cursor: text; touch-action: none; }
+body[data-pdf-tool="image"] .pdf-edit-layer, body[data-pdf-tool="annot"] .pdf-edit-layer { pointer-events: auto; cursor: pointer; touch-action: none; }
+body[data-pdf-tool="highlight"] .text-layer > span, body[data-pdf-tool="note"] .text-layer > span,
+body[data-pdf-tool="underline"] .text-layer > span, body[data-pdf-tool="strike"] .text-layer > span { cursor: text; }
+.pdf-drag-box { position: absolute; box-sizing: border-box; border: 2px dashed var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); pointer-events: none; }
+.pdf-area-box { border-color: var(--danger, #d33); background: color-mix(in srgb, var(--danger, #d33) 14%, transparent); }
 .pdf-ink-preview { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
 /* 폼 칸: 값은 쪽 그림에 그려지므로 평소에는 투명하고, 고르거나 쓸 때만 보인다 */
 .pdf-field { position: absolute; box-sizing: border-box; margin: 0; padding: 0 2px; border: 0; border-radius: 0; background: transparent; color: transparent; caret-color: #000;
@@ -204,7 +211,9 @@ input.pdf-field[type="text"]:focus, textarea.pdf-field:focus, select.pdf-field:f
 input.pdf-check, input.pdf-radio { appearance: none; -webkit-appearance: none; cursor: pointer; }
 select.pdf-field { appearance: none; -webkit-appearance: none; cursor: pointer; }
 select.pdf-field option { color: #000; background: #fff; }
-body[data-pdf-tool="ink"] .pdf-field, body[data-pdf-tool="text"] .pdf-field, body[data-pdf-tool="erase"] .pdf-field { pointer-events: none; }
+body[data-pdf-tool="ink"] .pdf-field, body[data-pdf-tool="text"] .pdf-field, body[data-pdf-tool="erase"] .pdf-field,
+body[data-pdf-tool="editText"] .pdf-field, body[data-pdf-tool="addContent"] .pdf-field, body[data-pdf-tool="image"] .pdf-field,
+body[data-pdf-tool="area"] .pdf-field, body[data-pdf-tool="annot"] .pdf-field { pointer-events: none; }
 /* 지우기 도구: 이번에 넣은 주석 위에 누를 상자 */
 .pdf-annot-box { position: absolute; box-sizing: border-box; margin: 0; padding: 0; border: 2px dashed var(--danger, #d33); background: color-mix(in srgb, var(--danger, #d33) 10%, transparent); cursor: pointer; pointer-events: auto; }
 .pdf-annot-box:hover, .pdf-annot-box:focus-visible { background: color-mix(in srgb, var(--danger, #d33) 22%, transparent); }
