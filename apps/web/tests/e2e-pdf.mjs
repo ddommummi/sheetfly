@@ -487,12 +487,27 @@ async function pageTexts(bytes) {
   await t.destroy();
   return out;
 }
+/** 쪽의 확대 배율(쪽 요소는 확대된 크기, 편집 층은 쪽 px 크기다). */
+const zoomOf = (page, i) => page.evaluate((i) => {
+  const p = document.querySelectorAll('.page')[i];
+  return p.getBoundingClientRect().width / p.querySelector('.pdf-edit-layer').offsetWidth;
+}, i);
+/** 쪽 px(편집기·Worker와 같은 단위) → 화면 좌표. 위의 at()은 쪽 요소 크기 기준이라 확대 배율을 넣지 않는다. */
+async function atPx(page, i, x, y) {
+  const z = await zoomOf(page, i);
+  return at(page, i, x * z, y * z);
+}
 async function drag(page, i, [x1, y1], [x2, y2]) {
-  const [sx, sy] = await at(page, i, x1, y1);
-  const z = await page.evaluate((i) => { const p = document.querySelectorAll('.page')[i]; return p.getBoundingClientRect().width / p.offsetWidth; }, i);
+  const z = await zoomOf(page, i);
+  const [sx, sy] = await atPx(page, i, x1, y1);
   await page.mouse.move(sx, sy); await page.mouse.down();
   for (let k = 1; k <= 8; k++) await page.mouse.move(sx + ((x2 - x1) * z * k) / 8, sy + ((y2 - y1) * z * k) / 8);
   await page.mouse.up();
+}
+/** 대화상자를 기다린다. 안 열리면 그때의 상태 글을 알려 준다. */
+async function waitDialog(page, sel) {
+  try { await page.waitForSelector(sel, { timeout: 30000 }); }
+  catch { throw new Error(`대화상자 ${sel} 기다리다 끝남, 지금 상태 글: ${await page.locator('#status').innerText()}`); }
 }
 
 test('내용 편집: 글 고치기·새 글·영역 지우기·밑줄·원래 주석 지우기, 저장하면 문서 내용이 바뀐다', async () => {
@@ -503,8 +518,8 @@ test('내용 편집: 글 고치기·새 글·영역 지우기·밑줄·원래 �
   assert.ok(!page.__rec.requests.some((u) => /pdffont-/.test(u)), '글꼴은 편집을 켤 때 받지 않는다');
   // 글 고치기: 줄을 누르면 그 줄의 글이 대화상자에 나온다. 원래 글꼴에 없는 글자(뷁)는 나눔고딕으로 다시 쓴다
   await tool(page, '글 고치기');
-  await page.mouse.click(...await at(page, 0, 90, 166));
-  await page.waitForSelector('dialog[open] input[type="text"]', { timeout: 30000 });
+  await page.mouse.click(...await atPx(page, 0, 90, 166));
+  await waitDialog(page, 'dialog[open] input[type="text"]');
   assert.equal(await page.inputValue('dialog[open] input[type="text"]'), '1. 추진 배경');
   await page.fill('dialog[open] input[type="text"]', '1. 뷁 추진 배경');
   await page.click('dialog[open] .btn.primary');
@@ -513,8 +528,8 @@ test('내용 편집: 글 고치기·새 글·영역 지우기·밑줄·원래 �
   assert.ok(page.__rec.requests.some((u) => /\/assets\/pdffont-[0-9a-f]+\.ttf$/.test(u)), '없는 글자를 쓸 때 글꼴을 받는다');
   // 새 글
   await tool(page, '새 글');
-  await page.mouse.click(...await at(page, 0, 300, 700));
-  await page.waitForSelector('dialog[open] textarea', { timeout: 10000 });
+  await page.mouse.click(...await atPx(page, 0, 300, 700));
+  await waitDialog(page, 'dialog[open] textarea');
   await page.fill('dialog[open] textarea', '새로 넣은 글');
   await page.click('dialog[open] .btn.primary');
   await waitStatus(page, /글을 넣었습니다/);
@@ -522,7 +537,7 @@ test('내용 편집: 글 고치기·새 글·영역 지우기·밑줄·원래 �
   // 영역 지우기: 끌어서 고르고 확인한다
   await tool(page, '영역 지우기');
   await drag(page, 0, [74, 262], [396, 286]);
-  await page.waitForSelector('dialog[open] [data-yes]', { timeout: 10000 });
+  await waitDialog(page, 'dialog[open] [data-yes]');
   await page.click('dialog[open] [data-yes]');
   await waitStatus(page, /고른 영역을 지웠습니다/);
   await page.waitForFunction(() => !/열기 암호/.test(document.querySelectorAll('.page')[0]?.querySelector('.text-layer')?.textContent || 'x열기 암호'), null, { timeout: 30000 });
@@ -545,11 +560,11 @@ test('내용 편집: 글 고치기·새 글·영역 지우기·밑줄·원래 �
   await tool(page, '주석 옮기기');
   const box = await page.evaluate(() => {
     const span = [...document.querySelectorAll('.page .text-layer span')].find((s) => /정보화팀/.test(s.textContent));
-    const p = span.closest('.page'), r = span.getBoundingClientRect(), pr = p.getBoundingClientRect(), z = pr.width / p.offsetWidth;
+    const p = span.closest('.page'), r = span.getBoundingClientRect(), pr = p.getBoundingClientRect(), z = pr.width / p.querySelector('.pdf-edit-layer').offsetWidth;
     return [(r.left - pr.left) / z + 10, (r.bottom - pr.top) / z - 2];
   });
-  await page.mouse.click(...await at(page, 0, ...box));
-  await page.waitForSelector('dialog[open] [data-yes]', { timeout: 30000 });
+  await page.mouse.click(...await atPx(page, 0, ...box));
+  await waitDialog(page, 'dialog[open] [data-yes]');
   await page.click('dialog[open] [data-yes]');
   await waitStatus(page, /주석을 지웠습니다/);
   await settle(page);
@@ -568,8 +583,8 @@ test('내용 편집: 그림 넣기·끌어 옮기기·되돌리기, 한국어 �
   await openPdf(page, '보고서.pdf', fx('sample.pdf'));
   await startPdfEdit(page);
   await tool(page, '그림');
-  await page.mouse.click(...await at(page, 0, 450, 600));
-  await page.waitForSelector('dialog[open] input[type="file"]', { timeout: 30000 });
+  await page.mouse.click(...await atPx(page, 0, 450, 600));
+  await waitDialog(page, 'dialog[open] input[type="file"]');
   await page.setInputFiles('dialog[open] input[type="file"]', { name: '도장.png', mimeType: 'image/png', buffer: solidPng(60, 30, [220, 0, 0]) });
   await page.click('dialog[open] .btn.primary');
   await waitStatus(page, /그림을 넣었습니다/);
@@ -590,8 +605,8 @@ test('내용 편집: 그림 넣기·끌어 옮기기·되돌리기, 한국어 �
   assert.equal(await imgRect(), 0, '되돌리면 그림이 없다');
   // 한국어 글 상자(4-3-2 주석): 저장할 때 모양(/AP)을 넣는다
   await tool(page, '글 상자');
-  await page.mouse.click(...await at(page, 0, 120, 900));
-  await page.waitForSelector('dialog[open] textarea', { timeout: 10000 });
+  await page.mouse.click(...await atPx(page, 0, 120, 900));
+  await waitDialog(page, 'dialog[open] textarea');
   await page.fill('dialog[open] textarea', '검토 완료');
   await page.click('dialog[open] .btn.primary');
   await waitStatus(page, /글 상자를 넣었습니다/);
