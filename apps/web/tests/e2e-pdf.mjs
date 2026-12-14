@@ -3,6 +3,7 @@
 // 확인하는 것: 열기·쪽 크기·쪽 이동, 확대하면 더 큰 그림으로 다시 그림, 찾기 강조, 글 선택·복사, 인쇄(쪽 크기 섞임),
 //   열기 암호, 머리만 PDF인 파일, 글꼴을 넣지 않은 한국어(CMap을 우리 사이트에서 받음), 엔진 멈춤 감시, 외부 요청·CSP 위반·페이지 오류 0.
 //   4-3-2: 편집 단추, 형광펜(글 선택)·메모·글 상자·손글씨, 되돌리기, 폼 채우기, 다른 이름으로 저장(원본 앞부분 그대로, 다시 열어 확인).
+//   4-3-3: 쪽 정리 화면(축소판, 고르기, 돌리기, 지우기, 옮기기, 다른 PDF 넣기), 적용·되돌리기·저장, 고른 쪽 따로 저장, PDFium은 적용할 때만 받음.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -362,5 +363,103 @@ test('편집 중 다른 문서를 열면 저장하지 않은 변경을 묻는다
   assert.match(await page.locator('dialog[open]').innerText(), /저장하지 않은 변경/);
   await page.click('dialog[open] [data-no]');
   assert.equal(await page.locator('#file-name').innerText(), 'c.pdf', '계속 편집하면 문서가 그대로');
+  await done(page);
+});
+
+// ── 쪽 정리(4-3-3) ─────────────────────────────────────────────────────
+async function shapeOf(bytes, password) {
+  const t = getDocument({ data: bytes.slice(), password, verbosity: 0 }); const d = await t.promise;
+  const out = [];
+  for (let i = 1; i <= d.numPages; i++) {
+    const p = await d.getPage(i);
+    out.push([(await p.getTextContent()).items.map((x) => x.str).join(' ').trim().split(/\s+/).slice(0, 2).join(' '), p.rotate]);
+  }
+  await t.destroy();
+  return out;
+}
+async function openOrganizer(page) {
+  await page.click('#edit-bar button[data-tool="pages"]');
+  await page.waitForSelector('dialog.organizer[open] .org-card', { timeout: 30000 });
+  // 보이는 축소판은 그림이 들어온다
+  await page.waitForFunction(() => document.querySelector('dialog.organizer .org-card img')?.naturalWidth > 0, null, { timeout: 30000 });
+}
+const card = (page, i) => page.locator('dialog.organizer .org-card').nth(i);
+const orgBtn = (page, k) => page.click(`dialog.organizer [data-org="${k}"]`);
+const caps = (page) => page.locator('dialog.organizer .org-cap').allInnerTexts();
+async function orgIdle(page) {
+  await page.waitForFunction(() => !document.querySelector('dialog.organizer')?.hasAttribute('data-busy'), null, { timeout: 60000 });
+}
+
+test('쪽 정리: 돌리기·지우기·옮기기·다른 PDF 넣기를 적용하고, 되돌리고, 저장한다', async () => {
+  const page = await newPage();
+  await openPdf(page, '보고서.pdf', fx('sample.pdf'));
+  await startPdfEdit(page);
+  await openOrganizer(page);
+  assert.equal(await page.locator('dialog.organizer .org-card').count(), 3);
+  assert.ok(!page.__rec.requests.some((u) => /pdfedit-|pdfpages-/.test(u)), '쪽 정리 엔진은 적용하기 전에는 받지 않는다');
+  // 1쪽을 골라 오른쪽으로 돌리고(R), 2쪽(가로 쪽)을 지운다
+  await card(page, 0).click();
+  await page.keyboard.press('r');
+  assert.match(await card(page, 0).getAttribute('aria-label'), /90도 돌림/);
+  await card(page, 1).click();
+  await orgBtn(page, 'del');
+  assert.equal(await page.locator('dialog.organizer .org-card').count(), 2);
+  // 남은 3쪽(돌린 쪽)을 맨 앞으로 옮긴다(Alt+←)
+  await card(page, 1).click();
+  await page.keyboard.press('Alt+ArrowLeft');
+  assert.deepEqual((await caps(page)).map((c) => c.replace(/^\d+\.\s*/, '')), ['3쪽', '1쪽']);
+  // 끝에 다른 PDF(신청서) 넣기: 고른 쪽 뒤에 들어간다
+  await card(page, 1).click();
+  await page.setInputFiles('dialog.organizer input[type="file"]', { name: '신청서.pdf', mimeType: 'application/pdf', buffer: fx('form.pdf') });
+  await page.waitForFunction(() => document.querySelectorAll('dialog.organizer .org-card').length === 3, null, { timeout: 30000 });
+  assert.match((await caps(page))[2], /신청서 1쪽/);
+  // 쪽 정리 화면 안의 되돌리기
+  await orgBtn(page, 'undo');
+  assert.equal(await page.locator('dialog.organizer .org-card').count(), 2);
+  await page.setInputFiles('dialog.organizer input[type="file"]', { name: '신청서.pdf', mimeType: 'application/pdf', buffer: fx('form.pdf') });
+  await page.waitForFunction(() => document.querySelectorAll('dialog.organizer .org-card').length === 3, null, { timeout: 30000 });
+  await orgBtn(page, 'apply');
+  await waitStatus(page, /쪽 정리를 적용했습니다. 이제 3쪽/);
+  await page.waitForFunction(() => !document.querySelector('dialog.organizer'), null, { timeout: 10000 });
+  assert.equal(await page.locator('.page').count(), 3);
+  assert.match(await page.locator('#page-total').innerText(), /3/);
+  assert.ok(page.__rec.requests.some((u) => /pdfpages-/.test(u)), '적용할 때 쪽 정리 엔진을 받는다');
+  await page.waitForFunction(() => document.body.hasAttribute('data-dirty'));
+  await settle(page);
+  // 저장: 다시 쓴 새 PDF
+  let { bytes, name } = await savePdf(page);
+  assert.equal(name, '보고서 (편집).pdf');
+  assert.deepEqual(await shapeOf(bytes), [['Rotated page', 90], ['문서 열람', 90], ['Name: Notes:', 0]]);
+  // 편집기의 되돌리기(Ctrl+Z)는 쪽 정리 전체를 되돌린다
+  await page.keyboard.press('Control+z'); await waitStatus(page, /되돌렸습니다/); await settle(page);
+  assert.equal(await page.locator('.page').count(), 3);
+  ({ bytes } = await savePdf(page));
+  assert.deepEqual(await shapeOf(bytes), [['문서 열람', 0], ['Landscape page', 0], ['Rotated page', 90]]);
+  await page.keyboard.press('Control+y'); await waitStatus(page, /다시 실행했습니다/); await settle(page);
+  ({ bytes } = await savePdf(page));
+  assert.equal((await shapeOf(bytes))[2][0], 'Name: Notes:');
+  await done(page);
+});
+
+test('쪽 정리: 고른 쪽만 새 PDF로 저장하고, 취소하면 문서는 그대로다', async () => {
+  const page = await newPage();
+  await openPdf(page, '보고서.pdf', fx('sample.pdf'));
+  await startPdfEdit(page);
+  await openOrganizer(page);
+  await card(page, 1).click();
+  await card(page, 2).click({ modifiers: ['Shift'] });
+  assert.equal(await page.locator('dialog.organizer .org-card[aria-selected="true"]').count(), 2);
+  const dl = page.waitForEvent('download', { timeout: 60000 });
+  await orgBtn(page, 'extract');
+  const d = await dl;
+  assert.equal(d.suggestedFilename(), '보고서 (쪽 2-3).pdf');
+  assert.deepEqual(await shapeOf(new Uint8Array(readFileSync(await d.path()))), [['Landscape page', 0], ['Rotated page', 90]]);
+  await orgIdle(page);
+  await card(page, 0).click();
+  await orgBtn(page, 'del');
+  await page.click('dialog.organizer .dialog-actions .btn:not(.primary)');
+  await page.waitForFunction(() => !document.querySelector('dialog.organizer'), null, { timeout: 10000 });
+  assert.equal(await page.locator('.page').count(), 3, '취소하면 쪽이 그대로');
+  assert.equal(await page.evaluate(() => document.body.hasAttribute('data-dirty')), false);
   await done(page);
 });

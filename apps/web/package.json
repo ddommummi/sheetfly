@@ -38,6 +38,7 @@
     "wrangler": "4.151.1"
   },
   "dependencies": {
+    "@embedpdf/pdfium": "2.15.1",
     "pdfjs-dist": "6.5.438"
   }
 }
