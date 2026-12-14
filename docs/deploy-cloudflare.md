@@ -90,3 +90,20 @@
 - 빌드 스크립트(`scripts/cloudflare-build.sh`)가 `office_oxide` 받기(약 9MB)와 DOCX WASM 빌드(`scripts/build-docx-wasm.sh`)를 추가로 한다. **클린 환경 시뮬레이션: 총 9분 53초**(rhwp 8분 08초 + DOCX 1분 16초 + 기타, `WASM_OPT=0`). Cloudflare 실제 빌드 시간: PR #6 머지 후 첫 프로덕션 빌드(DOCX 단계 포함, office_oxide 포크에서 받음) **12분 42초, 성공**(PR #7 머지 후 빌드는 9분 34초 — 편차가 큼; 오너 측정; 비교: 첫 빌드 11분 49초, PR #3 빌드 17분 41초는 Initializing 지연 약 5분 포함).
 - Cloudflare가 서브모듈을 자동으로 받는지는 확인하지 못했다. 스크립트가 서브모듈이 비어 있으면 직접 받으므로 어느 쪽이든 동작한다(`scripts/fetch-office-oxide.sh`).
 - 예산: `npm run budget`이 첫 화면(3,340,000B)과 지연 로딩 DOCX(720,000B)를 따로 검사한다. 이 빌드 명령은 `npm run budget`을 돌리지 않는다.
+
+## 8. GitHub Actions로 빌드·배포 (2026-12-15, D-068)
+Workers Builds는 빌드 20분 제한이고 Rust 캐시가 없다. 4-4 XLSX에서 수식 계산기 WASM(GridCraft, 툴체인 1.95.0 별도 설치)이 더해지면 Cloudflare 빌드가 3~5분 늘어 한도에 가까워지므로, 6절에 적어 둔 대안대로 **빌드는 GitHub Actions, Cloudflare는 완성된 `dist/`만 받는** 방식으로 옮긴다.
+
+- 워크플로: `.github/workflows/deploy.yml`. `main` 푸시(와 `main`에서의 수동 실행) 때 `scripts/cloudflare-build.sh` → `npm run budget` → `npx wrangler deploy`. 이 파일이나 빌드 스크립트를 고친 PR에서는 같은 빌드 뒤 `wrangler deploy --dry-run`만 한다(시크릿 필요 없음, 배포 안 함).
+- 재현성(D-022)은 그대로다: 빌드 산출물을 커밋하지 않고, 배포할 때마다 같은 스크립트·같은 고정 툴체인으로 소스에서 새로 빌드한다. 빌드 위치만 Cloudflare에서 Actions로 바뀐다. 5절처럼 빌드 경로가 달라 WASM이 몇 KB 다를 수 있는 것도 전과 같다.
+- 시간 제한: 작업 60분(Actions 자체 한도는 6시간). Rust 캐시(`Swatinem/rust-cache`)는 `main` 빌드에서만 저장한다.
+- 시험(E2E·코퍼스)은 지금처럼 PR에서 `web.yml`을 수동 실행해 확인한다. 배포 워크플로는 시험을 다시 돌리지 않는다.
+
+### 오너가 할 일 (한 번만)
+1. Cloudflare 대시보드 → My Profile → API Tokens → Create Token → 템플릿 **Edit Cloudflare Workers** → 계정(Account Resources)은 sheetfly가 있는 계정 하나만, Zone Resources는 필요 없으면 비워 둠 → 만든 토큰을 복사한다(한 번만 보인다).
+2. Cloudflare 대시보드 → Workers & Pages 화면에서 **Account ID**를 복사한다.
+3. GitHub `ddommummi/sheetfly` → Settings → Secrets and variables → Actions → New repository secret으로 `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`를 넣는다.
+4. 이 PR을 병합하면 `main` 푸시로 Actions 배포가 한 번 돈다. 그 배포가 성공했는지 Actions 화면과 사이트로 확인한다.
+5. 성공하면 Cloudflare 대시보드 → Workers & Pages → `sheetfly` → Settings → Builds에서 Git 연결을 **끊는다(Disconnect)**. 끊기 전에는 `main` 푸시마다 Cloudflare 빌드와 Actions 배포가 둘 다 돈다(같은 소스라 결과는 같지만, Cloudflare 쪽이 20분을 넘기면 실패 알림이 온다).
+- 대시보드 문구는 바뀔 수 있다(확인 필요). 토큰은 저장소 시크릿에만 두고 다른 곳에 적지 않는다.
+- 되돌리기: Builds에서 Git 연결을 다시 하면 예전 방식으로 돌아간다. 이전 버전 활성화는 6절과 같다.
