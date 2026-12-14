@@ -229,8 +229,15 @@ async function savePdf(page) {
   return { bytes: new Uint8Array(readFileSync(await d.path())), name: d.suggestedFilename() };
 }
 const startsWith = (a, b) => a.length >= b.length && b.every((x, i) => a[i] === x);
-/** 쪽 좌표(px) → 화면 좌표. */
+/** 쪽 좌표(px) → 화면 좌표. 그 점이 화면 안에 오도록 먼저 굴린다(화면 밖 점은 누를 수 없다). */
 async function at(page, i, x, y) {
+  await page.evaluate(({ i, y }) => {
+    const p = document.querySelectorAll('.page')[i], z = p.getBoundingClientRect().width / p.offsetWidth;
+    const st = document.getElementById('stage') ?? p.closest('[id]');
+    const r = p.getBoundingClientRect(), want = r.top + y * z;
+    if (want < 80 || want > innerHeight - 80) st.scrollTop += want - innerHeight / 2;
+  }, { i, y });
+  await page.waitForTimeout(150);
   const box = await page.locator('.page').nth(i).boundingBox();
   const z = await page.evaluate((i) => { const p = document.querySelectorAll('.page')[i]; return p.getBoundingClientRect().width / p.offsetWidth; }, i);
   return [box.x + x * z, box.y + y * z];
