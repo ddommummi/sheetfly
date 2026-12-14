@@ -23,6 +23,14 @@ This product includes software from:
   Full license texts: licenses/pdfjs-*.txt, licenses/core-js-LICENSE-MIT.txt; THIRD_PARTY_LICENSES section 7.
   The Liberation Sans fonts in pdfjs-dist (GPL-2.0 with font exception) are not redistributed.
 
+- PDFium — Copyright 2014 PDFium Authors — BSD-3-Clause (some files Apache License 2.0)
+  https://pdfium.googlesource.com/pdfium
+  Included as the WebAssembly build in the npm package @embedpdf/pdfium 2.15.1 (its build and JavaScript glue:
+  Copyright (c) 2024 CloudPDF, Ji Chang — MIT), used unmodified for the PDF page organizer (merge, split, rotate, reorder).
+  Loaded only when the page organizer applies changes. The PDFium build includes FreeType (FTL), Anti-Grain Geometry 2.3,
+  Little CMS (MIT), OpenJPEG (BSD-2-Clause), libjpeg-turbo (IJG and BSD-3-Clause), zlib and libpng.
+  Full license texts: licenses/pdfium-*.txt; THIRD_PARTY_LICENSES section 8.
+
 - svg2pdf (vendored inside rhwp at third_party/rhwp/vendor/svg2pdf, with rhwp patches) — MIT OR Apache-2.0
   Full license texts: licenses/svg2pdf-LICENSE-MIT.txt, licenses/svg2pdf-LICENSE-APACHE.txt,
   licenses/svg2pdf-NOTICE.txt (verbatim copies of the upstream files)

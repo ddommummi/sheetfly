@@ -1,4 +1,5 @@
-// PDF 단위 시험(4-3-1·4-3-2): 글 위치 계산(src/pdf/text.js)과 PDF Worker(src/pdf-worker.js, 주석·폼은 src/pdf/edit.js)를 브라우저 없이 Node 대역(tests/pdf-node-env.mjs)으로 돌린다.
+// PDF 단위 시험(4-3-1·4-3-2·4-3-3): 글 위치 계산(src/pdf/text.js)과 PDF Worker(src/pdf-worker.js, 주석·폼은 src/pdf/edit.js,
+// 쪽 정리는 src/pdf/organize.js·pages.js(PDFium))를 브라우저 없이 Node 대역(tests/pdf-node-env.mjs)으로 돌린다.
 //   node --test tests/pdf-unit.mjs
 // 시험 문서: tests/fixtures/sample.pdf·sample-cid.pdf·encrypted.pdf (만드는 법은 tests/fixtures/make-pdf-fixtures.py), form.pdf (make-pdf-form.py)
 import { test, after, before } from 'node:test';
@@ -8,7 +9,10 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findInItems, mul, rangeRect, textItems } from '../src/pdf/text.js';
 import { isPdfHead } from '../src/format.js';
-import { dataServer, loadPdfWorker } from './pdf-node-env.mjs';
+import { dataServer, loadPdfWorker, pagesModule } from './pdf-node-env.mjs';
+import { checkPlan } from '../src/pdf/pages.js';
+import { assemblyLocked } from '../src/pdf/organize.js';
+import { pageRange } from '../src/pdf/organizer.js';
 
 const fx = (n) => { const b = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'fixtures', n)); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); };
 const PX = 96 / 72;
@@ -334,4 +338,148 @@ test('암호 문서: 주석을 넣어 저장하면 같은 암호로 열리고 �
   assert.deepEqual((await annotsOf(d, 0)).map((a) => [a.subtype, a.contentsObj.str]), [['FreeText', '비밀 메모 secret']]);
   assert.ok(!new TextDecoder('latin1').decode(bytes).includes('secret'), '덧붙인 글도 암호화된다');
   await d.destroy();
+});
+
+// ── 쪽 정리(4-3-3, PDFium) ─────────────────────────────────────────────
+const pagesInit = () => w.call('editInit', { pages: pagesModule, pagesWasm: `${srv.url}pdfedit.wasm` });
+/** 문서의 쪽마다 [첫 글, 돌림, 주석 수]. */
+async function shape(d) {
+  const out = [];
+  for (let i = 1; i <= d.numPages; i++) {
+    const p = await d.getPage(i);
+    const t = (await p.getTextContent()).items.map((x) => x.str).join(' ').trim().split(/\s+/).slice(0, 2).join(' ');
+    out.push([t, p.rotate, (await p.getAnnotations()).length]);
+  }
+  return out;
+}
+const SAMPLE = [['문서 열람', 0, 0], ['Landscape page', 0, 0], ['Rotated page', 90, 0]];
+
+test('checkPlan: 신뢰할 수 없는 쪽 계획을 거절한다', () => {
+  const ok = [{ src: 0, page: 1, rot: 0 }, { src: 1, page: 0, rot: 3 }];
+  checkPlan(ok, [3, 1]);
+  for (const bad of [[], null, 'x', [{ src: 0, page: 3, rot: 0 }], [{ src: 2, page: 0, rot: 0 }], [{ src: 0, page: 0, rot: 4 }],
+    [{ src: 0, page: -1, rot: 0 }], [{ src: 0, page: 0.5, rot: 0 }], [{ src: 0, page: 0, rot: 0 }, { src: 0, page: 0, rot: 1 }], [null]]) {
+    assert.throws(() => checkPlan(bad, [3, 1]), (e) => e.code === 'pages_failed', JSON.stringify(bad));
+  }
+});
+
+test('assemblyLocked: 작성자가 쪽 묶기와 내용 고치기를 모두 막았을 때만 잠금', async () => {
+  const { PermissionFlag } = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const doc = (p) => ({ getPermissions: async () => p });
+  assert.equal(await assemblyLocked(doc(null)), false, '제한 없음');
+  assert.equal(await assemblyLocked(doc(new Set([PermissionFlag.PRINT]))), true);
+  assert.equal(await assemblyLocked(doc(new Set([PermissionFlag.PRINT, PermissionFlag.ASSEMBLE]))), false);
+  assert.equal(await assemblyLocked(doc([PermissionFlag.MODIFY_CONTENTS])), false, '예전 판의 배열');
+  assert.equal(await assemblyLocked({ getPermissions: async () => { throw new Error('x'); } }), false);
+});
+
+test('pageRange: 새 파일 이름의 쪽 표시', () => {
+  const p = (...n) => n.map((k) => ({ src: 0, page: k - 1 }));
+  assert.equal(pageRange(p(2, 3, 4)), '쪽 2-4');
+  assert.equal(pageRange(p(1, 3, 4)), '쪽 1, 3-4');
+  assert.equal(pageRange([{ src: 1, page: 0 }, { src: 0, page: 0 }]), '쪽 2개');
+});
+
+test('쪽 정리 메시지는 편집을 켜기 전에는 받지 않는다', async () => {
+  await w.call('open', { buffer: fx('sample.pdf') });
+  await assert.rejects(w.call('organize', { plan: [{ src: 0, page: 0, rot: 0 }] }), (e) => e.code === 'edit_failed');
+});
+
+test('쪽 정리: 순서 바꾸기·돌리기·지우기를 적용하면 문서가 바뀌고, 되돌리기·다시 실행이 된다', async () => {
+  await w.call('open', { buffer: fx('sample.pdf') });
+  await pagesInit();
+  const info = await w.call('pagesInfo');
+  assert.deepEqual([info.pageCount, info.locked, info.signed], [3, false, false]);
+  const seen = [];
+  const r = await w.call('organize', { plan: [{ src: 0, page: 2, rot: 1 }, { src: 0, page: 0, rot: 0 }] }, (p) => seen.push(p.stage));
+  assert.equal(r.pageCount, 2);
+  assert.equal(r.verify.ok, true);
+  assert.ok(seen.includes('apply'), '진행 알림을 보낸다(Worker 멈춤 감시)');
+  // 돌린 쪽(원래 90도 + 90도 = 180도)은 쪽 px 크기가 세로 그대로
+  assert.deepEqual([...r.sizes].map(Math.round), [794, 1123, 794, 1123]);
+  assert.match((await w.call('text', { page: 0 })).items.map((i) => i.s).join(''), /Rotated/);
+  const { bytes } = await w.call('save');
+  const d = await reopen(bytes);
+  assert.deepEqual(await shape(d), [['Rotated page', 180, 0], ['문서 열람', 0, 0]]);
+  await d.destroy();
+  assert.ok(!new TextDecoder('latin1').decode(bytes).includes('Landscape'), '지운 쪽의 내용은 파일에 남지 않는다(다시 쓰기 저장)');
+  const back = await w.call('pagesUndo', { history: r.history, back: true });
+  assert.equal(back.pageCount, 3);
+  const d2 = await reopen((await w.call('save')).bytes);
+  assert.deepEqual(await shape(d2), SAMPLE);
+  await d2.destroy();
+  assert.equal((await w.call('pagesUndo', { history: r.history, back: false })).pageCount, 2);
+  await assert.rejects(w.call('pagesUndo', { history: 999, back: true }), (e) => e.code === 'pages_failed');
+});
+
+test('쪽 정리: 다른 PDF의 쪽을 끼워 합치면 그 쪽의 주석·폼도 따라온다', async () => {
+  await w.call('open', { buffer: fx('sample.pdf') });
+  await pagesInit();
+  const s = await w.call('addSource', { buffer: fx('form.pdf') });
+  assert.equal(s.pageCount, 1);
+  assert.equal(s.sizes.length, 2);
+  const th = await w.call('thumb', { src: s.src, page: 0, scale: 0.2 });
+  if (w.canRender) assert.ok(th.png.size > 100, '넣을 PDF의 축소판');
+  const r = await w.call('organize', { plan: [{ src: 0, page: 0, rot: 0 }, { src: s.src, page: 0, rot: 0 }, { src: 0, page: 1, rot: 0 }, { src: 0, page: 2, rot: 0 }] });
+  assert.equal(r.pageCount, 4);
+  const d = await reopen((await w.call('save')).bytes);
+  const sh = await shape(d);
+  assert.deepEqual(sh.map((x) => x[0]), ['문서 열람', 'Name: Notes:', 'Landscape page', 'Rotated page']);
+  assert.equal(sh[1][2], 8, '가져온 쪽의 폼 칸·주석 8개');
+  await d.destroy();
+  await w.call('dropSource', { src: s.src });
+  await assert.rejects(w.call('organize', { plan: [{ src: s.src, page: 0, rot: 0 }] }), (e) => e.code === 'pages_failed', '버린 원본은 쓸 수 없다');
+});
+
+test('쪽 정리: 고른 쪽 따로 저장(나누기)은 지금 문서를 바꾸지 않는다', async () => {
+  await w.call('open', { buffer: fx('sample.pdf') });
+  await pagesInit();
+  const { bytes } = await w.call('extract', { plan: [{ src: 0, page: 1, rot: 0 }] });
+  const d = await reopen(bytes);
+  assert.deepEqual(await shape(d), [['Landscape page', 0, 0]]);
+  await d.destroy();
+  assert.ok(!new TextDecoder('latin1').decode(bytes).includes('Rotated'), '고르지 않은 쪽은 들어가지 않는다');
+  assert.equal((await w.call('pagesInfo')).pageCount, 3);
+  assert.ok(samePrefix(fx('sample.pdf'), (await w.call('save')).bytes));
+});
+
+test('쪽 정리: 아직 저장하지 않은 주석은 먼저 파일에 넣고 쪽과 함께 옮긴다', async () => {
+  await w.call('open', { buffer: fx('sample.pdf') });
+  await pagesInit();
+  await w.call('addAnnot', { page: 0, kind: 'freetext', box: [80, 80, 200, 30], text: '옮겨질 메모' });
+  const r = await w.call('organize', { plan: [{ src: 0, page: 1, rot: 0 }, { src: 0, page: 0, rot: 0 }] });
+  assert.equal(r.pageCount, 2);
+  const d = await reopen((await w.call('save')).bytes);
+  assert.deepEqual((await annotsOf(d, 1)).map((a) => [a.subtype, a.contentsObj.str]), [['FreeText', '옮겨질 메모']]);
+  assert.equal((await annotsOf(d, 0)).length, 0);
+  await d.destroy();
+});
+
+test('쪽 정리: 암호 문서는 결과도 같은 암호로만 열린다, 넣을 PDF의 암호는 따로 묻는다', async () => {
+  await w.call('open', { buffer: fx('encrypted.pdf'), password: 'sheetfly' });
+  await pagesInit();
+  await assert.rejects(w.call('addSource', { buffer: fx('encrypted.pdf') }), (e) => e.code === 'password_required');
+  await assert.rejects(w.call('addSource', { buffer: fx('encrypted.pdf'), password: 'nope' }), (e) => e.code === 'wrong_password');
+  const s = await w.call('addSource', { buffer: fx('sample.pdf') });
+  const r = await w.call('organize', { plan: [{ src: s.src, page: 1, rot: 0 }, { src: 0, page: 0, rot: 1 }] });
+  assert.equal(r.pageCount, 2);
+  const { bytes } = await w.call('save');
+  await assert.rejects(reopen(bytes), (e) => e.name === 'PasswordException', '암호 없이는 열리지 않는다');
+  const d = await reopen(bytes, 'sheetfly');
+  assert.deepEqual(await shape(d), [['Landscape page', 0, 0], ['Secret page', 90, 0]]);
+  await d.destroy();
+  assert.ok(!new TextDecoder('latin1').decode(bytes).includes('Landscape'), '가져온 쪽도 암호화된다');
+  const x = await w.call('extract', { plan: [{ src: 0, page: 1, rot: 0 }] });
+  await assert.rejects(reopen(x.bytes), (e) => e.name === 'PasswordException', '나눈 파일도 같은 암호');
+});
+
+test('쪽 정리: 잘못된 계획·원본은 pages_failed로 거절하고 문서와 Worker는 그대로다', async () => {
+  await w.call('open', { buffer: fx('sample.pdf') });
+  await pagesInit();
+  for (const plan of [[], [{ src: 0, page: 7, rot: 0 }], [{ src: 0, page: 0, rot: 0 }, { src: 0, page: 0, rot: 0 }], [{ src: 0, page: 0, rot: 9 }], [{ src: 42, page: 0, rot: 0 }], 'x']) {
+    await assert.rejects(w.call('organize', { plan }), (e) => e.code === 'pages_failed' && !e.fatal, JSON.stringify(plan));
+  }
+  await assert.rejects(w.call('addSource', { buffer: new TextEncoder().encode('%PDF-1.4 garbage').buffer }), (e) => !e.fatal);
+  assert.equal((await w.call('pagesInfo')).pageCount, 3);
+  assert.equal((await w.call('organize', { plan: [{ src: 0, page: 0, rot: 2 }] })).pageCount, 1, '거절 뒤에도 쓸 수 있다');
 });

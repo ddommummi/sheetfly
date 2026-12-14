@@ -3,6 +3,7 @@
 // 되돌리기, 저장을 맡는다. 쪽 그림(PNG)은 Worker가 편집 내용을 넣어 다시 그린다.
 // 인터페이스는 HWP/DOCX 편집기(editor.js)와 같다: start · stop · dispose · dirty · active · confirmSlow · confirmDiscard.
 import { askForm } from './ed-ui.js';
+import { openOrganizer } from './pdf/organizer.js';
 
 const PX = 96 / 72;
 const T = {
@@ -17,6 +18,11 @@ const T = {
   },
   color: '색', width: '펜 굵기', widths: [['2', '가늘게'], ['4', '보통'], ['8', '굵게']],
   save: '저장', saveTitle: '다른 이름으로 저장 (Ctrl+S)', scope: '원본은 그대로 두고 주석·폼 값을 덧붙여 저장합니다',
+  pages: ['쪽 정리', '쪽을 합치고 나누고 돌리고 순서를 바꿉니다'],
+  pagesScope: '쪽을 정리한 새 PDF로 저장합니다(원본 파일은 그대로)',
+  pagesLocked: '작성자가 쪽 바꾸기를 막아 둔 문서라 쪽 정리를 할 수 없습니다.',
+  pagesDone: (n) => `쪽 정리를 적용했습니다. 이제 ${n}쪽입니다.`,
+  pagesExpired: '오래된 쪽 정리라 되돌릴 수 없습니다.',
   ok: '확인', cancel: '취소',
   noteTitle: '메모', noteLabel: '메모 내용', textTitle: '글 상자', textLabel: '글', sizeLabel: '글자 크기(pt)',
   pickText: '먼저 칠할 글을 고르세요. 고른 뒤에 단추를 누르거나, 이 도구를 켠 채로 글을 고르면 됩니다.',
@@ -41,6 +47,7 @@ const ICON = {
   text: svgIcon('M3 3.5h10M8 3.5v9.5M6 13h4'),
   ink: svgIcon('M2 12c2-5 4-7 5-5s0 5 2 4 3-6 5-7'),
   erase: svgIcon('M6 13.5h8M2.5 9.5l6-6 5 5-5 5h-3z'),
+  pages: svgIcon('M2.5 2.5h4.5v5H2.5zM9 2.5h4.5v5H9zM2.5 9.5h4.5v4H2.5zM9 9.5h4.5v4H9z'),
 };
 const hex = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
 
@@ -139,10 +146,12 @@ export class PdfEditor {
     for (const [v, t] of T.widths) { const o = document.createElement('option'); o.value = v; o.textContent = t; this.widthSel.append(o); }
     this.widthSel.value = String(this.penWidth);
     this.widthSel.addEventListener('change', () => { this.penWidth = Number(this.widthSel.value) || 4; });
-    const cap = document.createElement('span'); cap.className = 'edit-cap'; cap.textContent = T.scope;
+    const cap = this.cap = document.createElement('span'); cap.className = 'edit-cap'; cap.textContent = T.scope;
     const sp = document.createElement('span'); sp.className = 'spacer';
+    this.pagesBtn = this.#btn('ic', `${T.pages[0]}: ${T.pages[1]}`, () => this.organize(), `${ICON.pages}<span>${T.pages[0]}</span>`);
+    this.pagesBtn.dataset.tool = 'pages';
     this.saveBtn = this.#btn('primary ic', T.saveTitle, () => this.save(), `${ICON.save}<span>${T.save}</span>`);
-    row.append(hg, tg, this.colorIn, this.widthSel, cap, sp, this.saveBtn);
+    row.append(hg, tg, this.colorIn, this.widthSel, this.pagesBtn, cap, sp, this.saveBtn);
     bar.append(row);
     this.#syncUndo();
   }
@@ -437,6 +446,16 @@ export class PdfEditor {
       const op = from.pop();
       if (!op) { this.status(T.nothing); return; }
       const pages = new Set();
+      if (op.t === 'pages') {
+        // 쪽 정리(4-3-3)를 되돌리면 문서가 통째로 바뀐다: 그 전후의 주석·폼 기록은 더 쓸 수 없다
+        const r = await this.#req('pagesUndo', { history: op.history, back });
+        this.#replacePages(r);
+        to.push(op);
+        this.#setDirty(true);
+        this.#syncUndo();
+        this.status(back ? T.undone : T.redone);
+        return;
+      }
       if (op.t === 'field') {
         for (const it of back ? [...op.items].reverse() : op.items) {
           const r = await this.#req('setField', { field: it.id, value: back ? it.old : it.now });
@@ -457,7 +476,46 @@ export class PdfEditor {
       this.#syncUndo();
       this.viewer.refreshPages([...pages]);
       this.status(back ? T.undone : T.redone);
-    }).catch((e) => { console.warn('undo', e); this.status(T.opFailed); this.#syncUndo(); });
+    }).catch((e) => { console.warn('undo', e); this.status(/history expired/.test(e?.message) ? T.pagesExpired : T.opFailed); this.#syncUndo(); });
+  }
+
+  // ── 쪽 정리(4-3-3) ───────────────────────────────────────────────
+  async organize() {
+    if (this.organizing || !this.active) return;
+    this.organizing = true;
+    if (document.activeElement?.classList?.contains('pdf-field')) document.activeElement.blur();
+    try {
+      const info = await this.#run(() => this.#req('pagesInfo'));
+      if (info.locked) { this.status(T.pagesLocked); return; }
+      // 대화상자가 열린 동안 다른 편집 요청이 끼어들지 않게 대기열 안에서 연다
+      const r = await this.#run(() => openOrganizer({
+        worker: this.worker, sizes: this.viewer.sizes.map((s) => ({ ...s })), fileName: this.fileName, signed: info.signed,
+        status: this.status, write: (b, n) => this.#write(b, n), ask: (...a) => this.#ask(...a),
+      }));
+      if (!r) return;
+      this.#replacePages(r);
+      this.#push({ t: 'pages', history: r.history });
+      this.status(T.pagesDone(r.pageCount));
+    } catch (e) {
+      console.warn('organize', e); this.status(T.opFailed);
+    } finally {
+      this.organizing = false;
+    }
+  }
+
+  /** 쪽이 통째로 바뀌었다(쪽 정리를 적용하거나 되돌림): 화면·편집 층·기록을 새 문서에 맞춘다. */
+  #replacePages(r) {
+    this.io?.disconnect(); this.io = null;
+    for (const l of this.layers.values()) l.remove();
+    this.layers.clear(); this.formsLoaded.clear();
+    // 이번에 넣은 주석과 폼 값은 이제 파일 안에 있다(쪽과 함께 옮겨졌다). 주석·폼 되돌리기 기록은 비운다
+    this.annots.clear(); this.gone.clear(); this.values.clear();
+    for (const s of [this.undoStack, this.redoStack]) { const keep = s.filter((o) => o.t === 'pages'); s.length = 0; s.push(...keep); }
+    this.cap.textContent = T.pagesScope;
+    this.viewer.dropText?.();
+    this.viewer.refresh(r.sizes, { from: 0 });
+    if (this.active) this.#buildLayers();
+    this.onPages?.();
   }
 
   // ── 입력 연결 ────────────────────────────────────────────────────
@@ -492,7 +550,7 @@ export class PdfEditor {
 
   // ── 저장 ─────────────────────────────────────────────────────────
   async save() {
-    if (this.saving) return;
+    if (this.saving || document.body.dataset.organizer) return;   // 쪽 정리 화면이 열린 동안은 저장하지 않는다
     this.saving = true;
     this.saveBtn.disabled = true;
     // 쓰는 중인 폼 칸의 값을 먼저 넣는다(change가 대기열에 들어간 뒤 저장이 그 뒤에 선다)

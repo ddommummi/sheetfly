@@ -338,6 +338,12 @@ export class Viewer extends EventTarget {
     this.#queuePump();
   }
 
+  /** 쪽이 통째로 바뀌었다(PDF 쪽 정리, 4-3-3): 글 층을 버린다. 쪽을 다시 그리면 새로 만든다. */
+  dropText() {
+    for (const l of this.textLayers.values()) l.remove();
+    this.textLayers.clear();
+  }
+
   /** 몇 쪽만 바뀌었다(PDF 주석·폼, 4-3-2): 그 쪽만 낡은 것으로 표시하고 바로 다시 그린다. 쪽 크기는 그대로다. */
   refreshPages(pages) {
     this.ver++;

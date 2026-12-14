@@ -389,6 +389,13 @@
 - 영향: 4-3-2 주석·폼은 pdf.js로 한다(D-063, 주석·폼 값은 pdf.js로 충분하다). 4-3-2에서 미룬 밑줄·취소선과 한국어 글 상자 모양은 4-3-4에서 PDFium·글꼴 서브셋으로 다시 본다. **4-3-3 페이지 조작 엔진은 그때 다시 정한다.**
 - 남은 확인(4-3-4 설계 때): @embedpdf·PDFium 라이선스와 크기(엔진 시험 때 PDFium 약 1.65MB), 한국어 OFL 글꼴 서브셋 도구와 배포 고지, pdf.js로 넣은 주석과 PDFium 편집을 한 문서에서 함께 쓰는 순서.
 
+### D-065 4-3-3 PDF 페이지 조작: PDFium으로 그 자리에서 고치고 전체 다시 쓰기, pdf.js로 확인 (2026-12-14, 오너 "위에서 얘기된대로 4-3-3 진행해줘")
+- 결정: D-064("보기는 pdf.js로, 편집때는 pdfium으로")를 쪽 조작에 그대로 적용해 **PDFium(`@embedpdf/pdfium` 2.15.1, wrapper MIT·PDFium BSD-3)을 쪽 정리를 적용할 때만** Worker에서 받는다(glue brotli 32,706B + WASM brotli 1,649,881B, 첫 화면·보기·4-3-2 편집에는 0B). 쪽 조작은 새 글자를 그리지 않아 PDFium의 시스템 글꼴 문제가 없다. 시험 중 PDFium이 맞지 않는 이유는 찾지 못했다.
+- 범위(기본값): 돌리기·지우기·순서 바꾸기·다른 PDF 쪽 넣기(합치기)·고른 쪽만 새 PDF로 저장(나누기). 빈 쪽 넣기·쪽 크기 바꾸기·여러 파일로 한꺼번에 나누기는 하지 않는다.
+- 구현 결정: ① 원본을 PDFium으로 열어 그 자리에서 고치고(`FPDFPage_SetRotation`·`FPDFPage_Delete`·`FPDF_MovePages`·`FPDF_ImportPagesByIndex`) **전체 다시 쓰기**(`FPDF_SaveAsCopy` NO_INCREMENTAL)로 저장한다 — 지운 쪽이 파일에 남지 않고, 책갈피·폼·문서 정보·암호는 원본 것이 남는다 ② 결과를 pdf.js로 다시 열어 쪽마다 글·크기·돌림·주석 수를 계획과 대조하고 다르면 적용하지 않는다 ③ 저장하지 않은 4-3-2 주석·폼은 먼저 파일에 넣고 쪽 정리를 한다(못 넣으면 쪽 정리도 안 함) ④ 되돌리기는 앞뒤 바이트(최근 10번·400MB) ⑤ 작성자 쪽 묶기 잠금은 따르고, 서명 칸이 있으면 적용 전에 묻는다 ⑥ 배포 파일 이름은 업스트림 이름을 피한다(`pdfedit-*.wasm`, PRD 8.8) ⑦ 라이선스: `THIRD_PARTY_LICENSES` 8절, `NOTICE`, `licenses/pdfium-*.txt`(PDFium 빌드에 든 FreeType·AGG·Little CMS·OpenJPEG·libjpeg-turbo·zlib·libpng 포함).
+- 한계: 넣은 PDF의 폼 칸은 화면에 보이지만 원본 폼(AcroForm)에 합쳐지지 않아 채울 수 없을 수 있다. 지운 쪽을 가리키던 책갈피는 남는다(눌러도 가지 않음). 쪽을 바꾸면 전자 서명은 깨진다. PDFium과 pdf.js가 쪽 수·내용을 다르게 읽는 깨진 문서는 확인에서 걸러 적용을 거절한다(공개 시험 PDF 중 12개).
+- 결과: CI(실행 49223091181) 전 단계 통과, PDF E2E 16/16, 공개 시험 PDF 쪽 정리 왕복 실패 0. `docs/phase4/report-pdf.md` 7절.
+
 ### D-048 GridCraft 엔진 시험 (2026-10-21, 오너 "GridCraft 시험해 봐")
 - 결과: `docs/phase4/trial-gridcraft.md`, 도구 `tools/engine-trial/gridcraft/`. 필요한 crate만 WASM으로 묶으면 **2.46MB(brotli 614KB), 수식 재계산 포함**, 의존 패키지 58개 모두 허용 라이선스. 공개 코퍼스 xlsx 139개에서 패닉 0, 수식 결과는 시각·난수·외부 데이터를 빼면 엑셀과 일치, 함수 186가지는 LibreOffice와 172/188칸 일치(나머지는 LibreOffice 한계·정의 안 된 경우·한국어 환경 차이), 한국어 견적서·월별 매출·차트 통합 문서는 불일치 0·PDF 시각 동일.
 - 한계: 한국어 요일 서식(`aaa`·`aaaa`)·`[$-412]`·`[DBNum]`·B 함수 미지원, 저장하면 피벗 캐시·메모 작성자·일부 그림이 빠진다, VLOOKUP 정확히 일치가 느려 10만 줄 전체 재계산 20초(한 칸 고친 뒤 증분 재계산은 p50 196ms). 열 때 재계산하지 않으면 문제없다.

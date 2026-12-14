@@ -10,11 +10,18 @@ import { pdfDataFiles, pdfjsDir } from '../scripts/pdf-data.mjs';
 const web = join(dirname(fileURLToPath(import.meta.url)), '..');
 const req = createRequire(join(web, 'package.json'));
 
-/** 배포물과 같은 자료 파일(scripts/pdf-data.mjs의 목록)만 내주는 작은 서버. 목록 밖(예: LiberationSans)은 404. */
+/** 쪽 정리(4-3-3) PDFium WASM 파일(배포물에서는 pdfedit-<hash>.wasm으로 이름을 바꿔 낸다). */
+export const pdfiumWasm = join(dirname(req.resolve('@embedpdf/pdfium')), 'pdfium.wasm');
+/** 쪽 정리 몸통(PDFium 붙임). 시험에서는 원본 모듈을 바로 불러온다. */
+export const pagesModule = new URL('../src/pdf/pages.js', import.meta.url).href;
+
+/** 배포물과 같은 자료 파일(scripts/pdf-data.mjs의 목록)만 내주는 작은 서버. 목록 밖(예: LiberationSans)은 404.
+ * 쪽 정리 시험을 위해 /pdfedit.wasm(PDFium)도 내준다. */
 export async function dataServer() {
   const allowed = new Set(pdfDataFiles().map(([d, f]) => `${d}/${f}`));
   const srv = createServer(async (rq, rs) => {
     const p = decodeURIComponent(new URL(rq.url, 'http://x').pathname).replace(/^\/+/, '');
+    if (p === 'pdfedit.wasm') { rs.writeHead(200).end(await readFile(pdfiumWasm)); return; }
     if (!allowed.has(p)) { rs.writeHead(404).end(); return; }
     try { const b = await readFile(join(pdfjsDir, p)); rs.writeHead(200).end(b); } catch { rs.writeHead(404).end(); }
   });

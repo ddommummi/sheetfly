@@ -9,6 +9,7 @@ import 'pdfjs-dist/legacy/build/pdf.worker.mjs';
 import { getDocument, PasswordResponses, AnnotationMode } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { textItems, findInItems } from './pdf/text.js';
 import { createEdits } from './pdf/edit.js';
+import { fingerprint, verify, assemblyLocked, hasSignature, openSource } from './pdf/organize.js';
 
 const PX = 96 / 72;              // PDF 단위(pt) → 쪽 px(96dpi). 다른 형식과 같은 단위로 쪽 크기를 준다
 const MAX_PIXELS = 16_777_216;   // 쪽 그림 한 장의 최대 화소 수(4096²). 이보다 크면 배율을 낮춘다
@@ -23,6 +24,15 @@ const texts = new Map();   // 쪽 → 글 조각
 let searchToken = 0;
 let password = '';     // 저장본을 다시 열어 확인할 때 쓴다(이 Worker 밖으로 나가지 않는다)
 let edits = null;     // 주석·폼 편집 상태(4-3-2). editInit에서 만든다
+// 쪽 정리(4-3-3): PDFium 모듈·WASM 주소(editInit에서 받는다), 넣을 다른 PDF, 되돌리기용 사본
+let pagesUrl = '', pagesWasm = '';
+let pdfium = null;    // Promise<{ mod, P }> — 처음 적용할 때만 불러온다
+const sources = new Map();   // 원본 번호(1부터) → { bytes, password, task, doc, name }
+let srcSeq = 0;
+const history = new Map();   // 쪽 정리 번호 → { before, after } (바이트). 최근 HISTORY_MAX개만 둔다
+let histSeq = 0;
+const HISTORY_MAX = 10;
+const SOURCE_MAX = 20;
 
 // pdf.js가 화면 밖 캔버스를 만들 때 쓰는 공장. 기본(DOM) 공장은 Worker에 없는 document를 쓴다.
 class OffscreenFactory {
@@ -81,12 +91,9 @@ async function closeDocument() {
   if (t) { try { await t.destroy(); } catch { /* 이미 닫힘 */ } }
 }
 
-async function openDocument({ buffer, password: password_ }) {
-  await closeDocument();
+function docOptions() {
   const fonts = self.fonts;   // Worker의 FontFaceSet(있으면 문서 글꼴을 브라우저 글꼴로 올려 그린다)
-  const t = getDocument({
-    data: new Uint8Array(buffer),
-    password: password_ || undefined,
+  return {
     cMapUrl: `${base}cmaps/`, cMapPacked: true,
     standardFontDataUrl: `${base}standard_fonts/`,
     wasmUrl: `${base}wasm/`,
@@ -102,7 +109,12 @@ async function openDocument({ buffer, password: password_ }) {
     isOffscreenCanvasSupported: true,
     stopAtErrors: false,                  // 손상된 부분은 건너뛰고 나머지를 그린다
     verbosity: 0,
-  });
+  };
+}
+
+async function openDocument({ buffer, password: password_ }) {
+  await closeDocument();
+  const t = getDocument({ ...docOptions(), data: new Uint8Array(buffer), password: password_ || undefined });
   task = t;
   let d;
   try { d = await t.promise; } catch (e) { if (task === t) task = null; try { await t.destroy(); } catch { /* ignore */ } throw classify(e); }
@@ -140,7 +152,11 @@ const withTimeout = (p, ms, onTimeout) => new Promise((resolve, reject) => {
 /** 쪽 하나를 그린다. scale: 쪽 px에 대한 배율(화면 배율 × 기기 화소비, 인쇄는 150/96). */
 async function renderPage({ page, scale }) {
   if (!doc) throw { code: 'render_failed', message: 'no document' };
-  const d = doc;
+  return renderOf(doc, page, scale, () => doc);
+}
+
+/** d 문서의 쪽을 그린다. current(): 다 그린 뒤에도 같은 문서가 열려 있는지 볼 때 쓴다. */
+async function renderOf(d, page, scale, current) {
   const p = await d.getPage(page + 1).catch((e) => { throw { code: 'render_failed', message: String(e?.message || e) }; });
   let k = Number.isFinite(scale) && scale > 0 ? scale : 1;
   const v0 = p.getViewport({ scale: PX });
@@ -154,7 +170,7 @@ async function renderPage({ page, scale }) {
   ctx.fillRect(0, 0, w, h);
   // 주석 모양(도장·밑줄 등)도 그린다. 양식 입력·스크립트는 없다.
   // 편집한 것이 있으면(4-3-2) 새 주석과 폼 값을 그림에 넣는다(ENABLE_STORAGE). 없으면 4-3-1과 똑같이 그린다
-  const annotationMode = doc.annotationStorage.size ? AnnotationMode.ENABLE_STORAGE : AnnotationMode.ENABLE;
+  const annotationMode = d.annotationStorage.size ? AnnotationMode.ENABLE_STORAGE : AnnotationMode.ENABLE;
   const job = p.render({ canvasContext: ctx, canvas, viewport: vp, intent: 'display', annotationMode });
   try {
     await withTimeout(job.promise, RENDER_TIMEOUT_MS, () => job.cancel());
@@ -163,7 +179,7 @@ async function renderPage({ page, scale }) {
     if (e?.name === 'RenderingCancelledException') throw { code: 'cancelled', message: 'cancelled' };
     throw { code: 'render_failed', message: String(e?.message || e) };
   }
-  if (d !== doc) throw { code: 'cancelled', message: 'document closed' };
+  if (d !== current()) throw { code: 'cancelled', message: 'document closed' };
   const png = await canvas.convertToBlob({ type: 'image/png' });
   canvas.width = canvas.height = 0;
   p.cleanup();
@@ -212,9 +228,145 @@ async function search({ id, query, caseSensitive }) {
   return { done: true, total, hits: found, truncated: false };
 }
 
+// ── 쪽 정리(4-3-3) ────────────────────────────────────────────────────
+// 화면은 쪽 계획([{ src, page, rot }])만 보낸다. src 0 = 지금 연 문서, 1 이상 = addSource로 넣은 다른 PDF.
+// 적용하면 PDFium으로 새 PDF를 만들고(src/pdf/pages.js, 지연 로딩), pdf.js로 쪽마다 확인한 뒤에만 그 문서로 바꿔 연다.
+const HISTORY_BYTES = 400 * 1024 * 1024;   // 되돌리기용 사본 전체 크기 한도
+
+function dropPages() {
+  for (const s of sources.values()) s.task.destroy().catch(() => {});
+  sources.clear();
+  history.clear();
+}
+
+async function getPdfium() {
+  if (!pagesUrl || !pagesWasm) throw { code: 'pages_failed', message: 'page tools are not set up' };
+  pdfium ??= (async () => {
+    const [mod, wasm] = await Promise.all([
+      import(/* 쪽 정리를 적용할 때만 받는다 */ pagesUrl),
+      fetch(pagesWasm).then((r) => { if (!r.ok) throw new Error(`wasm ${r.status}`); return r.arrayBuffer(); }),
+    ]);
+    return { mod, P: await mod.load(wasm) };
+  })().catch((e) => { pdfium = null; throw { code: 'pages_failed', message: `engine: ${String(e?.message || e)}` }; });
+  return pdfium;
+}
+
+const progress = (id, done, total, stage) => self.postMessage({ type: 'progress', id, done, total, stage });
+
+async function sizesOf(d) {
+  const s = new Float32Array(d.numPages * 2);
+  for (let i = 0; i < d.numPages; i++) {
+    try { const v = (await d.getPage(i + 1)).getViewport({ scale: PX }); s[i * 2] = v.width; s[i * 2 + 1] = v.height; } catch { s[i * 2] = 816; s[i * 2 + 1] = 1056; }
+  }
+  return s;
+}
+
+async function addSource({ buffer, password: pw }) {
+  if (!doc) throw { code: 'pages_failed', message: 'no document' };
+  if (sources.size >= SOURCE_MAX) throw { code: 'pages_failed', message: 'too many files' };
+  const bytes = new Uint8Array(buffer);
+  let opened;
+  try { opened = await openSource(bytes, pw, docOptions()); } catch (e) { throw isOurs(e) ? e : classify(e); }
+  if (await assemblyLocked(opened.doc)) { await opened.task.destroy().catch(() => {}); throw { code: 'pages_locked', message: 'source locked' }; }
+  const src = ++srcSeq;
+  sources.set(src, { bytes, password: pw || '', task: opened.task, doc: opened.doc });
+  const s = await sizesOf(opened.doc);
+  return { src, pageCount: opened.doc.numPages, sizes: s };
+}
+
+function docOf(src) {
+  if (src === 0) return doc;
+  return sources.get(src)?.doc || null;
+}
+
+/** 계획을 PDFium에 넘길 모양으로 바꾸고, 쓰는 원본을 모은다(0번 = 지금 문서의 바이트). */
+async function prepare(id, plan, baseBytes) {
+  if (!Array.isArray(plan) || !plan.length) throw { code: 'pages_failed', message: 'bad plan' };
+  const used = [0];
+  for (const e of plan) if (e && e.src !== 0 && !used.includes(e.src)) used.push(e.src);
+  for (const s of used.slice(1)) if (!sources.has(s)) throw { code: 'pages_failed', message: 'bad source' };
+  const srcs = used.map((s) => (s === 0 ? { bytes: baseBytes, password } : { bytes: sources.get(s).bytes, password: sources.get(s).password }));
+  const mapped = plan.map((e) => ({ src: used.indexOf(e?.src), page: e?.page, rot: e?.rot }));
+  return { srcs, mapped };
+}
+
+/** 계획의 쪽마다 원본 지문을 모은다(확인용). base: 0번 원본을 읽을 pdf.js 문서. */
+async function expectOf(id, plan, base) {
+  const out = [];
+  for (let i = 0; i < plan.length; i++) {
+    const d = plan[i].src === 0 ? base : sources.get(plan[i].src)?.doc;
+    if (!d || !Number.isInteger(plan[i].page) || plan[i].page < 0 || plan[i].page >= d.numPages) throw { code: 'pages_failed', message: 'bad page' };
+    out.push({ fp: await fingerprint(d, plan[i].page), rot: plan[i].rot });
+    if (i % 16 === 15) progress(id, i + 1, plan.length * 2, 'check');
+  }
+  return out;
+}
+
+/** 계획대로 만든 PDF 바이트(확인을 마친 것)와 그 바탕이 된 지금 문서의 바이트를 돌려준다. */
+async function build(id, plan) {
+  if (!doc) throw { code: 'pages_failed', message: 'no document' };
+  if (await assemblyLocked(doc)) throw { code: 'pages_locked', message: 'document locked' };
+  // 아직 파일에 쓰지 않은 주석·폼(4-3-2)이 있으면 먼저 파일에 넣는다(증분 저장 + 확인). 쪽을 옮겨도 따라가게
+  const pending = !!(edits && doc.annotationStorage.size);
+  // 넣지 못하면(pdf.js가 저장을 거절) 쪽 정리도 하지 않는다: 주석을 버리고 쪽만 바꾸면 사용자가 한 일이 사라진다
+  let baseBytes;
+  if (pending) {
+    try { baseBytes = (await edits.save()).bytes.slice(); }
+    catch (e) { if (e?.fatal) throw e; throw { code: 'pages_failed', message: `annotations: ${e?.message || e}` }; }
+  } else baseBytes = (await doc.getData()).slice();
+  let baked = null;
+  try {
+    if (pending) baked = await openSource(baseBytes, password, docOptions());
+    const { srcs, mapped } = await prepare(id, plan, baseBytes);
+    const expect = await expectOf(id, plan, baked ? baked.doc : doc);
+    // 엔진을 처음 받는 동안에도 살아 있다고 알린다(화면의 Worker 멈춤 감시는 45초 동안 아무 말이 없으면 Worker를 끝낸다)
+    const alive = setInterval(() => progress(id, 0, 0, 'load'), 5000);
+    let eng;
+    try { eng = await getPdfium(); } finally { clearInterval(alive); }
+    const { mod, P } = eng;
+    progress(id, plan.length, plan.length * 2, 'apply');
+    const bytes = mod.apply(P, srcs, mapped);
+    const v = await verify(bytes, password, expect, (n) => { if (n % 16 === 0) progress(id, plan.length + n, plan.length * 2, 'verify'); }, docOptions());
+    if (!v.ok) throw { code: 'pages_failed', message: `verify: ${v.problem}` };
+    return { bytes, baseBytes, verify: v };
+  } finally {
+    if (baked) await baked.task.destroy().catch(() => {});
+  }
+}
+
+/** 지금 문서를 bytes로 바꿔 연다(같은 암호). 편집 상태는 새로 만든다. */
+async function swap(bytes) {
+  const keep = password;
+  const r = await openDocument({ buffer: bytes.slice().buffer, password: keep });
+  edits = createEdits(doc, PX, () => password);
+  return r;
+}
+
+function remember(before, after) {
+  const id = ++histSeq;
+  history.set(id, { before, after });
+  const total = () => { let n = 0; for (const h of history.values()) n += h.before.length + h.after.length; return n; };
+  while (history.size > HISTORY_MAX || (history.size > 1 && total() > HISTORY_BYTES)) history.delete(history.keys().next().value);
+  return id;
+}
+
+async function organize({ id, plan }) {
+  const { bytes, baseBytes, verify: v } = await build(id, plan);
+  const r = await swap(bytes);
+  return { ...r, history: remember(baseBytes, bytes), verify: { ok: v.ok, pages: v.pages } };
+}
+
+async function pagesUndo({ history: h, back }) {
+  const e = history.get(h);
+  if (!e) throw { code: 'pages_failed', message: 'history expired' };
+  return swap(back ? e.before : e.after);
+}
+
 // ── 메시지 처리 ───────────────────────────────────────────────────────
 // 편집 메시지(4-3-2): 몸통은 src/pdf/edit.js. 보기만 할 때는 쓰이지 않는다
 const EDIT_TYPES = new Set(['forms', 'setField', 'addAnnot', 'removeAnnot', 'restoreAnnot', 'save']);
+// 쪽 정리 메시지(4-3-3): 편집을 켠 뒤에만 쓴다. 쪽을 다시 짜는 몸통(PDFium)은 처음 적용할 때 불러온다
+const PAGE_TYPES = new Set(['pagesInfo', 'addSource', 'dropSource', 'thumb', 'organize', 'extract', 'pagesUndo']);
 
 self.onmessage = async (e) => {
   const m = e.data;
@@ -232,7 +384,7 @@ self.onmessage = async (e) => {
       return reply({});
     }
     if (m.type === 'warmup') return reply({ ms: 0 });
-    if (m.type === 'open') { const r = await openDocument(m); return reply(r, [r.sizes.buffer]); }
+    if (m.type === 'open') { dropPages(); const r = await openDocument(m); return reply(r, [r.sizes.buffer]); }
     if (m.type === 'render') return reply(await renderPage(m));
     if (m.type === 'text') {
       if (!doc) throw { code: 'render_failed', message: 'no document' };
@@ -242,14 +394,30 @@ self.onmessage = async (e) => {
     if (m.type === 'editInit') {
       if (!doc) throw { code: 'render_failed', message: 'no document' };
       edits ??= createEdits(doc, PX, () => password);
+      if (m.pages) pagesUrl = new URL(m.pages, self.location.href).href;
+      if (m.pagesWasm) pagesWasm = new URL(m.pagesWasm, self.location.href).href;
       return reply({ ms: 0 });
+    }
+    if (PAGE_TYPES.has(m.type)) {
+      if (!doc || !edits) throw { code: 'edit_failed', message: 'edit mode is off' };
+      if (m.type === 'pagesInfo') return reply({ pageCount: doc.numPages, locked: await assemblyLocked(doc), signed: await hasSignature(doc) });
+      if (m.type === 'addSource') { const r = await addSource(m); return reply(r, [r.sizes.buffer]); }
+      if (m.type === 'dropSource') { const s = sources.get(m.src); if (s) { sources.delete(m.src); s.task.destroy().catch(() => {}); } return reply({}); }
+      if (m.type === 'thumb') {
+        const d = docOf(m.src);
+        if (!d) throw { code: 'render_failed', message: 'no source' };
+        return reply(await renderOf(d, m.page, m.scale, () => docOf(m.src)));
+      }
+      if (m.type === 'organize') { const r = await organize(m); return reply(r, [r.sizes.buffer]); }
+      if (m.type === 'extract') { const r = await build(m.id, m.plan); return reply({ bytes: r.bytes }, [r.bytes.buffer]); }
+      if (m.type === 'pagesUndo') { const r = await pagesUndo(m); return reply(r, [r.sizes.buffer]); }
     }
     if (EDIT_TYPES.has(m.type)) {
       if (!doc || !edits) throw { code: 'edit_failed', message: 'edit mode is off' };
       const r = await edits[m.type](m);
       return reply(r, r.bytes ? [r.bytes.buffer] : []);
     }
-    if (m.type === 'close') { await closeDocument(); return reply({}); }
+    if (m.type === 'close') { dropPages(); await closeDocument(); return reply({}); }
     fail({ code: 'unknown', message: `unknown message ${m.type}` });
   } catch (err) {
     fail(isOurs(err) ? err : classify(err));

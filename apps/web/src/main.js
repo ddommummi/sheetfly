@@ -400,11 +400,13 @@ async function toggleEdit() {
   try {
     if (!editor && isPdf) {
       // PDF 주석·폼(4-3-2): 편집 상태는 PDF Worker 안에 있고, 화면 쪽(도구줄·폼 칸)만 따로 받는다
-      await docWorker.request('editInit', {});
+      // 쪽 정리(4-3-3)의 PDFium 모듈·WASM 주소도 넘긴다(Worker가 처음 적용할 때만 받는다)
+      await docWorker.request('editInit', { pages: meta('sheetfly-pdf-pages'), pagesWasm: meta('sheetfly-pdf-pages-wasm') });
       const mod = await import(/* 편집기는 눌렀을 때만 받는다 */ meta('sheetfly-pdf-editor'));
       editor = mod.createEditor({
         viewer, stage, worker: docWorker, bar: $('edit-bar'), fileName: docName, meta: docMeta, status,
         onDirty: (d) => { if (d) body.dataset.dirty = '1'; else delete body.dataset.dirty; },
+        onPages: () => closeSearch(),   // 쪽이 바뀌면 찾기 결과의 쪽 번호가 맞지 않는다
       });
     }
     if (!editor) {
