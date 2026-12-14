@@ -100,6 +100,8 @@ export class PdfEditor {
   #run(fn) {
     const p = this.q.then(fn);
     this.q = p.catch(() => {});
+    this.busy = (this.busy ?? 0) + 1; document.body.dataset.editBusy = '1';   // 시험이 "처리가 끝났는지" 볼 수 있게 한다(editor.js와 같다)
+    this.q.then(() => { if (--this.busy === 0) delete document.body.dataset.editBusy; });
     return p;
   }
   #req(type, payload = {}) { return this.worker.request(type, payload); }

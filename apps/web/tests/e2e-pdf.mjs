@@ -219,7 +219,16 @@ async function startPdfEdit(page) {
 }
 const tool = (page, label) => page.click(`#edit-bar button[aria-label^="${label}:"]`);
 async function waitStatus(page, re) {
-  await page.waitForFunction((src) => new RegExp(src).test(document.getElementById('status').textContent), re.source, { timeout: 30000 });
+  try {
+    await page.waitForFunction((src) => new RegExp(src).test(document.getElementById('status').textContent), re.source, { timeout: 30000 });
+  } catch (e) {
+    throw new Error(`상태 글 ${re} 기다리다 끝남, 지금 상태 글: ${await page.locator('#status').innerText()}`);
+  }
+}
+/** 편집 요청이 모두 끝날 때까지 기다린다(편집기가 처리 중이면 body[data-edit-busy]). */
+async function settle(page) {
+  await page.waitForTimeout(50);
+  await page.waitForFunction(() => !document.body.dataset.editBusy, null, { timeout: 30000 });
 }
 async function savePdf(page) {
   const dl = page.waitForEvent('download', { timeout: 30000 });
@@ -327,9 +336,10 @@ test('폼: 글·체크·라디오·목록 칸을 채우고 저장하면 값이 �
   await page.waitForFunction(() => document.body.hasAttribute('data-dirty'));
   // 되돌리기는 마지막 칸 값부터
   await page.evaluate(() => document.activeElement?.blur());
-  await page.keyboard.press('Control+z'); await waitStatus(page, /되돌렸습니다/);
+  await settle(page);
+  await page.keyboard.press('Control+z'); await waitStatus(page, /되돌렸습니다/); await settle(page);
   assert.equal(await page.locator('.pdf-field[aria-label="city"]').inputValue(), 'Seoul');
-  await page.keyboard.press('Control+y'); await waitStatus(page, /다시 실행했습니다/);
+  await page.keyboard.press('Control+y'); await waitStatus(page, /다시 실행했습니다/); await settle(page);
   assert.equal(await page.locator('.pdf-field[aria-label="city"]').inputValue(), 'Busan');
   const { bytes } = await savePdf(page);
   assert.ok(startsWith(bytes, orig));
