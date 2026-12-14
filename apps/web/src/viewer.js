@@ -338,6 +338,14 @@ export class Viewer extends EventTarget {
     this.#queuePump();
   }
 
+  /** 몇 쪽만 바뀌었다(PDF 주석·폼, 4-3-2): 그 쪽만 낡은 것으로 표시하고 바로 다시 그린다. 쪽 크기는 그대로다. */
+  refreshPages(pages) {
+    this.ver++;
+    this.holdUntil = 0;
+    for (const i of pages) if (this.rendered.has(i)) this.stale.add(i);
+    this.#queuePump();
+  }
+
   /** 쪽 수가 바뀐 경우(입력으로 쪽이 늘거나 줄었다): 쪽 요소를 맞추고 확대 비율·위치는 유지한다. */
   #resizePages(sizes) {
     const n = sizes.length / 2;

@@ -6,8 +6,9 @@
 // 같은 스레드에서 파싱한다("fake worker"). 화면 쪽 그리기도 OffscreenCanvas로 여기서 한다.
 // 기본 빌드가 아니라 legacy 빌드를 쓴다: 기본 빌드는 아직 일부 브라우저에만 있는 기능(Map.getOrInsertComputed 등)을 그대로 쓴다.
 import 'pdfjs-dist/legacy/build/pdf.worker.mjs';
-import { getDocument, PasswordResponses } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { getDocument, PasswordResponses, AnnotationMode } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { textItems, findInItems } from './pdf/text.js';
+import { createEdits } from './pdf/edit.js';
 
 const PX = 96 / 72;              // PDF 단위(pt) → 쪽 px(96dpi). 다른 형식과 같은 단위로 쪽 크기를 준다
 const MAX_PIXELS = 16_777_216;   // 쪽 그림 한 장의 최대 화소 수(4096²). 이보다 크면 배율을 낮춘다
@@ -20,6 +21,8 @@ let doc = null;
 let sizes = null;     // Float32Array [w0, h0, w1, h1, …] (쪽 px)
 const texts = new Map();   // 쪽 → 글 조각
 let searchToken = 0;
+let password = '';     // 저장본을 다시 열어 확인할 때 쓴다(이 Worker 밖으로 나가지 않는다)
+let edits = null;     // 주석·폼 편집 상태(4-3-2). editInit에서 만든다
 
 // pdf.js가 화면 밖 캔버스를 만들 때 쓰는 공장. 기본(DOM) 공장은 Worker에 없는 document를 쓴다.
 class OffscreenFactory {
@@ -72,17 +75,18 @@ async function closeDocument() {
   searchToken++;
   texts.clear();
   sizes = null;
+  edits = null; password = '';
   const t = task;
   task = null; doc = null;
   if (t) { try { await t.destroy(); } catch { /* 이미 닫힘 */ } }
 }
 
-async function openDocument({ buffer, password }) {
+async function openDocument({ buffer, password: password_ }) {
   await closeDocument();
   const fonts = self.fonts;   // Worker의 FontFaceSet(있으면 문서 글꼴을 브라우저 글꼴로 올려 그린다)
   const t = getDocument({
     data: new Uint8Array(buffer),
-    password: password || undefined,
+    password: password_ || undefined,
     cMapUrl: `${base}cmaps/`, cMapPacked: true,
     standardFontDataUrl: `${base}standard_fonts/`,
     wasmUrl: `${base}wasm/`,
@@ -120,8 +124,8 @@ async function openDocument({ buffer, password }) {
   }
   if (!fallback) { await closeDocument(); throw { code: 'corrupt', message: 'no readable page' }; }
   for (let i = 0; i < n; i++) if (!s[i * 2]) { s[i * 2] = fallback[0]; s[i * 2 + 1] = fallback[1]; }
-  doc = d; sizes = s;
-  return { pageCount: n, sizes: s.slice(), meta: { encrypted: !!password } };
+  doc = d; sizes = s; password = password_ || '';
+  return { pageCount: n, sizes: s.slice(), meta: { encrypted: !!password_ } };
 }
 
 // 우리가 던진 오류({ code: 'render_failed', … } 같은 평범한 객체)인지. 캔버스·DOM 예외(DOMException)도 code(숫자)가 있어
@@ -148,7 +152,10 @@ async function renderPage({ page, scale }) {
   const ctx = canvas.getContext('2d', { alpha: false });
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, w, h);
-  const job = p.render({ canvasContext: ctx, canvas, viewport: vp, intent: 'display' });   // 주석 모양(도장·밑줄 등)도 그린다. 양식 입력·스크립트는 없다
+  // 주석 모양(도장·밑줄 등)도 그린다. 양식 입력·스크립트는 없다.
+  // 편집한 것이 있으면(4-3-2) 새 주석과 폼 값을 그림에 넣는다(ENABLE_STORAGE). 없으면 4-3-1과 똑같이 그린다
+  const annotationMode = doc.annotationStorage.size ? AnnotationMode.ENABLE_STORAGE : AnnotationMode.ENABLE;
+  const job = p.render({ canvasContext: ctx, canvas, viewport: vp, intent: 'display', annotationMode });
   try {
     await withTimeout(job.promise, RENDER_TIMEOUT_MS, () => job.cancel());
   } catch (e) {
@@ -206,6 +213,9 @@ async function search({ id, query, caseSensitive }) {
 }
 
 // ── 메시지 처리 ───────────────────────────────────────────────────────
+// 편집 메시지(4-3-2): 몸통은 src/pdf/edit.js. 보기만 할 때는 쓰이지 않는다
+const EDIT_TYPES = new Set(['forms', 'setField', 'addAnnot', 'removeAnnot', 'restoreAnnot', 'save']);
+
 self.onmessage = async (e) => {
   const m = e.data;
   if (m.type === 'cancelSearch') { searchToken++; return; }
@@ -229,7 +239,16 @@ self.onmessage = async (e) => {
       return reply({ items: await pageText(m.page) });
     }
     if (m.type === 'search') return reply(await search(m));
-    if (m.type === 'editInit') throw { code: 'edit_unsupported', message: 'PDF is read-only' };
+    if (m.type === 'editInit') {
+      if (!doc) throw { code: 'render_failed', message: 'no document' };
+      edits ??= createEdits(doc, PX, () => password);
+      return reply({ ms: 0 });
+    }
+    if (EDIT_TYPES.has(m.type)) {
+      if (!doc || !edits) throw { code: 'edit_failed', message: 'edit mode is off' };
+      const r = await edits[m.type](m);
+      return reply(r, r.bytes ? [r.bytes.buffer] : []);
+    }
     if (m.type === 'close') { await closeDocument(); return reply({}); }
     fail({ code: 'unknown', message: `unknown message ${m.type}` });
   } catch (err) {

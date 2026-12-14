@@ -1,7 +1,7 @@
 // 웹 앱 빌드: esbuild로 번들(해시 파일명) → dist/ 구성.
 //   dist/index.html, licenses.html, 404.html, favicon.svg, _headers
 //   dist/assets/{main,worker,theme}-<hash>.js, styles-<hash>.css, rhwp_bg-<hash>.wasm
-//   dist/assets/pdfworker-<hash>.js, dist/assets/pdfdata-<hash>/{cmaps,standard_fonts,wasm,iccs}/  ← PDF(4-3-1, 지연 로딩)
+//   dist/assets/pdfworker-<hash>.js, pdfeditor-<hash>.js(4-3-2), dist/assets/pdfdata-<hash>/{cmaps,standard_fonts,wasm,iccs}/  ← PDF(4-3-1, 지연 로딩)
 //   dist/{LICENSE,NOTICE,THIRD_PARTY_LICENSES}.txt  ← 최소화로 소스 주석이 사라지므로 별도 파일로 제공 (PRD 8.3)
 import { build } from 'esbuild';
 import { pdfDataFiles, pdfjsDir } from './pdf-data.mjs';
@@ -34,6 +34,7 @@ const result = await build({
     hwpedit: join(web, 'src/hwp-edit.js'),
     docxedit: join(web, 'src/docx-edit.js'),   // DOCX 편집(지연 로딩): 편집을 시작할 때만 받는다
     pdfworker: join(web, 'src/pdf-worker.js'), // PDF 엔진(pdf.js, 지연 로딩): PDF를 열 때만 받는다
+    pdfeditor: join(web, 'src/pdf-editor.js'), // PDF 주석·폼 편집 화면(4-3-2, 지연 로딩): PDF에서 편집을 누를 때만 받는다
     theme: join(web, 'src/theme.js'),
     styles: join(web, 'src/styles.css'),
   },
@@ -89,7 +90,7 @@ try {
 const fill = (s) => s
   .replaceAll('%MAIN%', out.main).replaceAll('%WORKER%', out.worker).replaceAll('%THEME%', out.theme)
   .replaceAll('%CSS%', out.styles).replaceAll('%WASM%', out.wasm)
-  .replaceAll('%EDITOR%', out.editor).replaceAll('%HWP_EDIT%', out.hwpedit).replaceAll('%DOCX_EDIT%', out.docxedit).replaceAll('%DOCX_WORKER%', out.docxworker).replaceAll('%DOCX_WASM%', out.docxwasm).replaceAll('%PDF_WORKER%', out.pdfworker).replaceAll('%PDF_DATA%', out.pdfdata).replaceAll('%BUILD_INFO%', buildInfo);
+  .replaceAll('%EDITOR%', out.editor).replaceAll('%HWP_EDIT%', out.hwpedit).replaceAll('%DOCX_EDIT%', out.docxedit).replaceAll('%DOCX_WORKER%', out.docxworker).replaceAll('%DOCX_WASM%', out.docxwasm).replaceAll('%PDF_WORKER%', out.pdfworker).replaceAll('%PDF_DATA%', out.pdfdata).replaceAll('%PDF_EDITOR%', out.pdfeditor).replaceAll('%BUILD_INFO%', buildInfo);
 for (const f of ['index.html', 'licenses.html', '404.html']) {
   writeFileSync(join(dist, f), fill(readFileSync(join(web, f), 'utf8')));
 }

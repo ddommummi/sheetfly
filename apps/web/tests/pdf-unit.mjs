@@ -1,6 +1,6 @@
-// PDF 단위 시험(4-3-1): 글 위치 계산(src/pdf/text.js)과 PDF Worker(src/pdf-worker.js)를 브라우저 없이 Node 대역(tests/pdf-node-env.mjs)으로 돌린다.
+// PDF 단위 시험(4-3-1·4-3-2): 글 위치 계산(src/pdf/text.js)과 PDF Worker(src/pdf-worker.js, 주석·폼은 src/pdf/edit.js)를 브라우저 없이 Node 대역(tests/pdf-node-env.mjs)으로 돌린다.
 //   node --test tests/pdf-unit.mjs
-// 시험 문서: tests/fixtures/sample.pdf·sample-cid.pdf·encrypted.pdf (만드는 법은 tests/fixtures/make-pdf-fixtures.py)
+// 시험 문서: tests/fixtures/sample.pdf·sample-cid.pdf·encrypted.pdf (만드는 법은 tests/fixtures/make-pdf-fixtures.py), form.pdf (make-pdf-form.py)
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -113,8 +113,9 @@ test('찾기: 진행 알림으로 결과를 나눠 보내고, 쪽 번호와 사�
   assert.equal(cs.hits, 0);
 });
 
-test('편집은 지원하지 않는다', async () => {
-  await assert.rejects(w.call('editInit'), (e) => e.code === 'edit_unsupported');
+test('편집 메시지는 editInit 전에는 받지 않는다', async () => {
+  await assert.rejects(w.call('addAnnot', { page: 0, kind: 'ink', strokes: [[1, 1, 2, 2]] }), (e) => e.code === 'edit_failed');
+  await assert.rejects(w.call('save'), (e) => e.code === 'edit_failed');
 });
 
 test('글꼴을 넣지 않은 한국어(CID): CMap으로 글을 읽는다', async () => {
@@ -139,4 +140,198 @@ test('손상: 머리만 PDF인 파일, 잘린 파일은 corrupt(Worker는 살아
   await assert.rejects(w.call('open', { buffer: cut }), (e) => ['corrupt', 'no_pages'].includes(e.code) && !e.fatal);
   const r = await w.call('open', { buffer: fx('sample.pdf') });
   assert.equal(r.pageCount, 3, '실패 뒤에도 다음 문서를 연다');
+});
+
+// ── 주석·폼 편집(4-3-2) ─────────────────────────────────────────────────
+// 저장본은 pdf.js로 직접 다시 열어 본다(Worker의 저장 확인과 따로, 시험이 스스로 확인한다)
+const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
+const reopen = async (bytes, password) => { const t = getDocument({ data: bytes.slice(), password, verbosity: 0 }); const d = await t.promise; d.destroy = () => t.destroy(); return d; };
+const annotsOf = async (d, page) => (await (await d.getPage(page + 1)).getAnnotations()).filter((a) => a.annotationType !== 20);
+const samePrefix = (orig, out) => { const o = new Uint8Array(orig); if (out.length < o.length) return false; for (let i = 0; i < o.length; i++) if (out[i] !== o[i]) return false; return true; };
+
+/** PNG의 한 점 색 [r, g, b] (쪽 px 좌표, 배율 1로 그린 그림). */
+async function pixel(png, x, y) {
+  const { createRequire } = await import('node:module');
+  const { loadImage, createCanvas } = createRequire(import.meta.url)('@napi-rs/canvas');
+  const img = await loadImage(Buffer.from(await png.arrayBuffer()));
+  const c = createCanvas(img.width, img.height); const ctx = c.getContext('2d');
+  ctx.drawImage(img, 0, 0);
+  return [...ctx.getImageData(Math.round(x), Math.round(y), 1, 1).data.slice(0, 3)];
+}
+
+test('주석: 형광펜(메모)·손글씨·글 상자(한국어·영문)를 넣으면 그림에 보이고, 저장하면 원본 뒤에 덧붙는다', async () => {
+  const orig = fx('sample.pdf');
+  await w.call('open', { buffer: fx('sample.pdf') });
+  await w.call('editInit');
+  const before = w.canRender ? await w.call('render', { page: 0, scale: 1 }) : null;
+  const h = await w.call('addAnnot', { page: 0, kind: 'highlight', rects: [[400, 600, 200, 20], [400, 625, 120, 20]], color: [255, 235, 0], opacity: 0.4, note: '메모입니다' });
+  assert.ok(h.key && h.page === 0);
+  assert.deepEqual(h.rect.map(Math.round), [400, 600, 200, 45], '돌려준 자리(쪽 px)는 두 사각형을 합친 것');
+  await w.call('addAnnot', { page: 0, kind: 'ink', strokes: [[100, 800, 150, 840, 200, 810], [300, 800, 300, 800]], color: [255, 0, 0], thickness: 3 });
+  await w.call('addAnnot', { page: 0, kind: 'freetext', box: [100, 900, 260, 40], text: '안녕하세요 hello', fontSize: 14, color: [0, 0, 255] });
+  await w.call('addAnnot', { page: 0, kind: 'freetext', box: [100, 960, 260, 40], text: 'plain\nsecond line', fontSize: 12 });
+  if (w.canRender) {
+    const after = await w.call('render', { page: 0, scale: 1 });
+    const [r, g, b] = await pixel(after.png, 590, 610);
+    assert.ok(r > 200 && g > 190 && b < 200, `형광펜 자리가 노랗다: ${[r, g, b]}`);
+    assert.deepEqual(await pixel(before.png, 590, 610), [255, 255, 255], '전에는 흰 바탕');
+  }
+  const { bytes, verify } = await w.call('save');
+  assert.equal(verify.ok, true); assert.equal(verify.prefix, true); assert.equal(verify.annots, 4);
+  assert.ok(samePrefix(orig, bytes), '원본 바이트가 저장본 앞에 그대로 있다(증분 저장)');
+  const d = await reopen(bytes);
+  assert.equal(d.numPages, 3);
+  const a = await annotsOf(d, 0);
+  const by = (t) => a.filter((x) => x.subtype === t);
+  assert.equal(by('Highlight').length, 1); assert.equal(by('Ink').length, 1); assert.equal(by('FreeText').length, 2);
+  assert.equal(by('Highlight')[0].contentsObj.str, '메모입니다', '메모는 형광펜의 Contents');
+  assert.equal(by('Highlight')[0].quadPoints.length, 2 * 8, '사각형마다 QuadPoints 8개');
+  assert.deepEqual(by('FreeText').map((x) => x.contentsObj.str).sort(), ['plain\nsecond line', '안녕하세요 hello']);
+  assert.equal(by('Ink')[0].inkLists.length, 2, '획 2개(점 하나짜리 획 포함)');
+  await d.destroy();
+});
+
+test('주석: 돌린 쪽(/Rotate 90)에서도 화면에서 고른 자리에 들어간다', async () => {
+  await w.call('open', { buffer: fx('sample.pdf') });
+  await w.call('editInit');
+  const r = await w.call('addAnnot', { page: 2, kind: 'highlight', rects: [[50, 60, 300, 30]] });
+  assert.deepEqual(r.rect.map(Math.round), [50, 60, 300, 30], '쪽 px → PDF → 쪽 px 왕복이 같다');
+  await w.call('addAnnot', { page: 2, kind: 'freetext', box: [100, 200, 200, 30], text: 'rotated' });
+  const { bytes } = await w.call('save');
+  const d = await reopen(bytes);
+  const ft = (await annotsOf(d, 2)).find((x) => x.subtype === 'FreeText');
+  assert.equal(ft.rotation, 90, '글 상자는 쪽과 같이 돌려 화면에서 바로 읽힌다');
+  await d.destroy();
+});
+
+test('주석: 지우기·되돌리기(removeAnnot·restoreAnnot), 모르는 키는 거절', async () => {
+  await w.call('open', { buffer: fx('sample.pdf') });
+  await w.call('editInit');
+  const a = await w.call('addAnnot', { page: 0, kind: 'ink', strokes: [[10, 10, 50, 50]] });
+  const b = await w.call('addAnnot', { page: 0, kind: 'highlight', rects: [[10, 100, 50, 10]] });
+  await w.call('removeAnnot', { key: a.key });
+  let d = await reopen((await w.call('save')).bytes);
+  assert.deepEqual((await annotsOf(d, 0)).map((x) => x.subtype), ['Highlight']);
+  await d.destroy();
+  await w.call('restoreAnnot', { key: a.key });
+  await w.call('removeAnnot', { key: b.key });
+  d = await reopen((await w.call('save')).bytes);
+  assert.deepEqual((await annotsOf(d, 0)).map((x) => x.subtype), ['Ink']);
+  await d.destroy();
+  await assert.rejects(w.call('removeAnnot', { key: b.key }), (e) => e.code === 'edit_failed', '이미 지운 것');
+  await assert.rejects(w.call('restoreAnnot', { key: 'nope' }), (e) => e.code === 'edit_failed');
+  await w.call('removeAnnot', { key: a.key });
+  const r = await w.call('save');
+  assert.equal(r.verify.unchanged, true, '편집이 모두 없어지면 원본을 그대로 준다');
+  assert.ok(samePrefix(fx('sample.pdf'), r.bytes) && r.bytes.length === fx('sample.pdf').byteLength);
+});
+
+test('주석: 신뢰할 수 없는 입력은 edit_failed로 거절하고 Worker는 계속 쓴다', async () => {
+  await w.call('open', { buffer: fx('sample.pdf') });
+  await w.call('editInit');
+  const bad = [
+    { page: 9, kind: 'ink', strokes: [[1, 1, 2, 2]] }, { page: -1, kind: 'ink', strokes: [[1, 1, 2, 2]] }, { page: 0.5, kind: 'ink', strokes: [[1, 1, 2, 2]] },
+    { page: 0, kind: 'nope' }, { page: 0, kind: 'highlight', rects: [] }, { page: 0, kind: 'highlight', rects: [[1, 2, 3]] },
+    { page: 0, kind: 'highlight', rects: [[1, 2, -3, 4]] }, { page: 0, kind: 'highlight', rects: [[NaN, 2, 3, 4]] },
+    { page: 0, kind: 'highlight', rects: Array.from({ length: 501 }, () => [1, 1, 1, 1]) },
+    { page: 0, kind: 'ink', strokes: [[1, 2, 3]] }, { page: 0, kind: 'ink', strokes: [['a', 'b']] }, { page: 0, kind: 'ink', strokes: 'x' },
+    { page: 0, kind: 'freetext', box: [1, 1, 10, 10], text: '   ' }, { page: 0, kind: 'freetext', box: [1, 1, 10], text: 'x' },
+  ];
+  for (const m of bad) await assert.rejects(w.call('addAnnot', m), (e) => e.code === 'edit_failed' && !e.fatal, JSON.stringify(m).slice(0, 80));
+  await assert.rejects(w.call('setField', { field: '1R', value: 'x' }), (e) => e.code === 'edit_failed', '폼 목록을 받기 전의 칸');
+  // 쪽 밖 좌표·이상한 색·굵기는 받아서 맞춘다(그림을 깨지 않는다)
+  await w.call('addAnnot', { page: 0, kind: 'ink', strokes: [[-500, -500, 5000, 5000]], color: [999, -3, 'x'], thickness: 1e9, opacity: 7 });
+  assert.equal((await w.call('save')).verify.ok, true);
+});
+
+test('주석: 무작위 편집 열(시드 고정) 뒤에도 저장·확인이 맞는다', async () => {
+  let seed = 7;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) >>> 0; return seed / 2 ** 32; };
+  const pick = (a) => a[Math.floor(rnd() * a.length)];
+  await w.call('open', { buffer: fx('sample.pdf') });
+  await w.call('editInit');
+  const live = [], gone = [];
+  for (let i = 0; i < 60; i++) {
+    const page = Math.floor(rnd() * 3), x = rnd() * 900 - 50, y = rnd() * 1200 - 50;
+    const op = rnd();
+    if (op < 0.25) live.push((await w.call('addAnnot', { page, kind: 'highlight', rects: [[x, y, rnd() * 300, 4 + rnd() * 30]], note: rnd() < 0.3 ? '메모 ' + i : '' })).key);
+    else if (op < 0.45) live.push((await w.call('addAnnot', { page, kind: 'ink', strokes: [[x, y, x + rnd() * 100, y + rnd() * 100, x + rnd() * 50, y]] })).key);
+    else if (op < 0.6) live.push((await w.call('addAnnot', { page, kind: 'freetext', box: [x, y, 20 + rnd() * 200, 20 + rnd() * 40], text: pick(['글 상자', 'text', '줄\n바꿈', '(괄호) \\ 역빗금']), fontSize: 6 + rnd() * 30 })).key);
+    else if (op < 0.8 && live.length) { const k = live.splice(Math.floor(rnd() * live.length), 1)[0]; await w.call('removeAnnot', { key: k }); gone.push(k); }
+    else if (gone.length) { const k = gone.splice(Math.floor(rnd() * gone.length), 1)[0]; await w.call('restoreAnnot', { key: k }); live.push(k); }
+    if (i % 20 === 19) {
+      const r = await w.call('save');
+      assert.equal(r.verify.ok, true, `편집 ${i + 1}번 뒤 저장`);
+      const d = await reopen(r.bytes);
+      let n = 0; for (let p = 0; p < 3; p++) n += (await annotsOf(d, p)).filter((a) => a.subtype !== 'Popup').length;
+      assert.equal(n, live.length, '살아 있는 주석 수만큼 저장된다');
+      await d.destroy();
+    }
+  }
+});
+
+test('폼: 칸 목록(종류·자리·읽기 전용)과 값 채우기, 라디오는 하나만, 저장 후 다시 열면 값이 그대로', async () => {
+  const orig = fx('form.pdf');
+  await w.call('open', { buffer: fx('form.pdf') });
+  await w.call('editInit');
+  const { fields } = await w.call('forms', { page: 0 });
+  const f = (name) => fields.filter((x) => x.name === name);
+  assert.deepEqual(fields.map((x) => x.type), ['text', 'text', 'check', 'radio', 'radio', 'choice', 'choice', 'text']);
+  assert.equal(f('notes')[0].multiLine, true);
+  assert.equal(f('locked')[0].readOnly, true); assert.equal(f('locked')[0].value, 'read only');
+  assert.deepEqual(f('size').map((x) => x.value), [false, true], 'L이 켜져 있다');
+  assert.deepEqual(f('city')[0].options.map((o) => o.value), ['Seoul', 'Busan', 'Daegu']);
+  assert.equal(f('city')[0].combo, true); assert.equal(f('fruits')[0].combo, false);
+  const [x, y, ww, hh] = f('name')[0].rect;
+  assert.ok(Math.abs(x - 140 * PX) < 1 && Math.abs(ww - 250 * PX) < 1 && Math.abs(hh - 22 * PX) < 1 && y > 0, '자리는 쪽 px');
+
+  await w.call('setField', { field: f('name')[0].id, value: '김동욱 Kim' });
+  await w.call('setField', { field: f('notes')[0].id, value: '첫 줄\nsecond' });
+  await w.call('setField', { field: f('agree')[0].id, value: true });
+  const radio = await w.call('setField', { field: f('size')[0].id, value: true });
+  assert.deepEqual(radio.changed, [{ id: f('size')[0].id, value: true }, { id: f('size')[1].id, value: false }], '같은 이름의 다른 라디오는 꺼진다');
+  await w.call('setField', { field: f('city')[0].id, value: ['Busan'] });
+  await w.call('setField', { field: f('fruits')[0].id, value: ['Cherry'] });
+  await assert.rejects(w.call('setField', { field: f('name')[0].id, value: 3 }), (e) => e.code === 'edit_failed');
+  await assert.rejects(w.call('setField', { field: f('city')[0].id, value: 'Busan' }), (e) => e.code === 'edit_failed');
+  // 다시 받은 목록은 채운 값을 보여 준다(편집을 껐다 켜도 값이 남는다)
+  assert.equal((await w.call('forms', { page: 0 })).fields.find((x) => x.name === 'name').value, '김동욱 Kim');
+
+  const { bytes, verify } = await w.call('save');
+  assert.equal(verify.ok, true); assert.equal(verify.fields, 7);
+  assert.ok(samePrefix(orig, bytes));
+  const d = await reopen(bytes);
+  const got = Object.fromEntries((await (await d.getPage(1)).getAnnotations()).filter((a) => a.fieldName && !a.radioButton).map((a) => [a.fieldName, a.fieldValue]));
+  assert.equal(got.name, '김동욱 Kim'); assert.equal(got.notes, '첫 줄\nsecond'); assert.equal(got.agree, 'Yes');
+  assert.deepEqual(got.city, ['Busan']); assert.deepEqual(got.fruits, ['Cherry']); assert.equal(got.locked, 'read only');
+  const radios = (await (await d.getPage(1)).getAnnotations()).filter((a) => a.radioButton);
+  assert.deepEqual(radios.map((a) => a.fieldValue), ['S', 'S'], '라디오 묶음 값은 S');
+  await d.destroy();
+});
+
+test('폼: 칸 값을 넣으면 그 칸의 그림이 바뀐다', async () => {
+  if (!w.canRender) return;
+  await w.call('open', { buffer: fx('form.pdf') });
+  await w.call('editInit');
+  const { fields } = await w.call('forms', { page: 0 });
+  const agree = fields.find((x) => x.name === 'agree');
+  const [x, y, ww, hh] = agree.rect;
+  const dark = async () => { const png = (await w.call('render', { page: 0, scale: 1 })).png; let n = 0; for (let i = 2; i < ww - 2; i += 2) for (let j = 2; j < hh - 2; j += 2) { const [r] = await pixel(png, x + i, y + j); if (r < 100) n++; } return n; };
+  const off = await dark();
+  await w.call('setField', { field: agree.id, value: true });
+  assert.ok(await dark() > off + 3, '체크 표시가 그려진다');
+});
+
+test('암호 문서: 주석을 넣어 저장하면 같은 암호로 열리고 원본 앞부분은 그대로', async () => {
+  await w.call('open', { buffer: fx('encrypted.pdf'), password: 'sheetfly' });
+  await w.call('editInit');
+  await w.call('addAnnot', { page: 0, kind: 'freetext', box: [80, 80, 200, 30], text: '비밀 메모 secret' });
+  const { bytes, verify } = await w.call('save');
+  assert.equal(verify.ok, true);
+  assert.ok(samePrefix(fx('encrypted.pdf'), bytes));
+  await assert.rejects(reopen(bytes), (e) => e.name === 'PasswordException', '암호 없이는 열리지 않는다');
+  const d = await reopen(bytes, 'sheetfly');
+  assert.deepEqual((await annotsOf(d, 0)).map((a) => [a.subtype, a.contentsObj.str]), [['FreeText', '비밀 메모 secret']]);
+  assert.ok(!new TextDecoder('latin1').decode(bytes).includes('secret'), '덧붙인 글도 암호화된다');
+  await d.destroy();
 });
