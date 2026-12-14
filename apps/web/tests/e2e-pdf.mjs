@@ -214,7 +214,7 @@ async function reopen(bytes) {
 }
 async function startPdfEdit(page) {
   await page.click('#edit-btn');
-  await page.waitForSelector('#edit-bar:not([hidden]) [role="toolbar"]', { timeout: 30000 });
+  await page.waitForSelector('#edit-bar[role="toolbar"]:not([hidden])', { timeout: 30000 });
   await page.waitForFunction(() => document.body.dataset.editing === 'pdf' && document.querySelector('.pdf-edit-layer'), null, { timeout: 30000 });
 }
 const tool = (page, label) => page.click(`#edit-bar button[aria-label^="${label}:"]`);
