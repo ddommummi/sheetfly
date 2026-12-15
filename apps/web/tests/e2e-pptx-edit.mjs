@@ -5,6 +5,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { deflateSync } from 'node:zlib';
 import { startServer, launch, instrument, waitState } from './helpers.mjs';
 import { parsePptx } from '../src/docx/pptx.js';
 import { PptxSession } from '../src/pptx/session.js';
@@ -12,7 +13,15 @@ import { openZip } from '../src/docx/zip.js';
 import { editDeck } from './pptx-edit-deck.mjs';
 
 const EMU = 9525;
-const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4nGP4z8DwnwEJMAEAH4IC/n8fGNIAAAAASUVORK5CYII=', 'base64');
+// 2×1 PNG(올바른 CRC·zlib). 브라우저의 createImageBitmap이 실제로 읽을 수 있어야 한다.
+const PNG = (() => {
+  const crcT = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc = (b) => { let c = 0xffffffff; for (const x of b) c = crcT[(c ^ x) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const chunk = (t, d) => { const h = Buffer.alloc(4); h.writeUInt32BE(d.length); const td = Buffer.concat([Buffer.from(t), d]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([h, td, c]); };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(2, 0); ihdr.writeUInt32BE(1, 4); ihdr[8] = 8; ihdr[9] = 6;
+  const raw = Buffer.from([0, 255, 0, 0, 255, 0, 0, 255, 255]);
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+})();
 let server, url, browser;
 
 before(async () => { ({ server, url } = await startServer(0)); browser = await launch(); });
@@ -111,8 +120,9 @@ test('PPTX 편집: 고르기·옮기기·되돌리기, 글 고치기, 굵게, �
   await page.mouse.click(p.x, p.y);
   await page.waitForSelector('.pe-sel', { timeout: 5000 });
   await page.setInputFiles('input[type=file][accept^="image/png"]', { name: 'x.png', mimeType: 'image/png', buffer: PNG });
+  await page.waitForFunction(() => /그림을 바꿨습니다|PNG·JPEG·GIF|하지 못했습니다/.test(document.querySelector('#status')?.textContent ?? ''), null, { timeout: 15000 });
+  assert.match(await statusText(page), /그림을 바꿨습니다/, '그림 교체');
   await idle(page);
-  await page.waitForFunction(() => document.body.dataset.dirty === '1', null, { timeout: 10000 });
 
   // 저장(다운로드) → 다시 읽어 확인
   const dl = page.waitForEvent('download', { timeout: 60000 });

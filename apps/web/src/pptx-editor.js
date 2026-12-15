@@ -17,7 +17,7 @@ const T = {
   noText: '이 도형에는 고칠 글이 없습니다.', notPic: '그림을 먼저 고르세요.', linked: '바깥 파일에 연결된 그림은 바꿀 수 없습니다.',
   locked: '이 문단에는 이 편집기가 고칠 수 없는 내용(수식 등)이 있어 그대로 둡니다.',
   warp: '모양이 바뀐 글(워드아트)은 고치는 동안 보이는 모양이 실제와 다릅니다.',
-  imageBad: 'PNG·JPEG·GIF 그림만 넣을 수 있습니다.', imageBig: '그림이 너무 큽니다(32MB까지).',
+  imageBad: 'PNG·JPEG·GIF 그림만 넣을 수 있습니다.', imageDone: '그림을 바꿨습니다.', imageBig: '그림이 너무 큽니다(32MB까지).',
   undone: '되돌렸습니다.', redone: '다시 실행했습니다.', nothing: '되돌릴 것이 없습니다.',
   opFailed: '이 편집을 적용하지 못했습니다.', stale: '문서가 바뀌어 이 편집을 적용하지 못했습니다. 다시 골라 주세요.',
   saving: '저장 중…', saved: (n) => `${n} 저장했습니다.`, saveCancelled: '저장을 취소했습니다.', saveFailed: '저장하지 못했습니다.',
@@ -643,16 +643,18 @@ export class PptxEditor {
     const sel = this.sel && { ...this.sel };
     if (!sel) return;
     if (f.size > MAX_IMAGE) { this.status(T.imageBig); return; }
-    const buf = await f.arrayBuffer();
-    const u8 = new Uint8Array(buf, 0, Math.min(8, buf.byteLength));
-    const ok = (u8[0] === 0x89 && u8[1] === 0x50) || (u8[0] === 0xff && u8[1] === 0xd8) || (u8[0] === 0x47 && u8[1] === 0x49);
-    if (!ok) { this.status(T.imageBad); return; }
-    let size = null;
-    try { const bmp = await createImageBitmap(new Blob([buf])); size = { w: bmp.width, h: bmp.height }; bmp.close?.(); } catch { this.status(T.imageBad); return; }
+    // 파일 읽기·크기 확인까지 한 작업으로 묶어, 끝날 때까지 바쁨 표시가 유지되게 한다
     await this.#run(async () => {
+      const buf = await f.arrayBuffer();
+      const u8 = new Uint8Array(buf, 0, Math.min(8, buf.byteLength));
+      const ok = (u8[0] === 0x89 && u8[1] === 0x50) || (u8[0] === 0xff && u8[1] === 0xd8) || (u8[0] === 0x47 && u8[1] === 0x49);
+      if (!ok) { this.status(T.imageBad); return; }
+      let size = null;
+      try { const bmp = await createImageBitmap(new Blob([buf])); size = { w: bmp.width, h: bmp.height }; bmp.close?.(); } catch { this.status(T.imageBad); return; }
       const r = await this.worker.request('edit', { op: 'image', slide: sel.slide, path: sel.path, data: buf, size }, [buf]);
       this.#take(r);
       if (r.skipped) this.status(r.code === 'bad_request' ? T.imageBad : T.opFailed);
+      else this.status(T.imageDone);
     }).catch((err) => { console.warn('pptx image', err); this.status(T.opFailed); })
       .finally(() => { this.#draw(); this.#syncTools(); });
   }
