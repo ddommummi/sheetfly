@@ -190,7 +190,7 @@ test('확장자가 없어도 내용이 PDF면 PDF로 연다', async () => {
   const page = await newPage();
   await openPdf(page, '이름없음', fx('sample.pdf'));
   assert.equal(await page.locator('.page').count(), 3);
-  assert.equal(await textOf(page, 0) !== null, true);
+  await waitText(page, 0, /\S/);   // 글 층은 쪽 그림보다 늦게 붙을 수 있어 기다린다(바로 읽으면 가끔 null)
   await done(page);
 });
 

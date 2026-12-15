@@ -98,12 +98,15 @@ test('편집 단추: HWP에만 보이고 처음엔 읽기 전용', async () => {
   await done(page);
 });
 
-test('PPTX·DOC 등은 편집 단추가 없다(읽기 전용, XLSX는 4-4부터 편집: e2e-xlsx-edit.mjs)', async () => {
+test('DOC 등은 편집 단추가 없다(읽기 전용). PPTX는 4-5부터 편집(e2e-pptx-edit.mjs), XLSX는 4-4부터(e2e-xlsx-edit.mjs)', async () => {
   const page = await newPage();
-  for (const f of ['sample.pptx', 'sample.doc']) {
+  const show = { 'sample.pptx': true, 'sample.doc': false };
+  for (const f of Object.keys(show)) {
     await page.setInputFiles('#file-input', { name: f, mimeType: 'application/octet-stream', buffer: readFileSync(resolve(web, 'tests/fixtures', f)) });
+    // 앞 문서가 이미 'ready'라 상태만 보면 새 문서를 열기 전에 확인할 수 있다: 파일 이름이 바뀔 때까지 기다린다
+    await page.waitForFunction((n) => document.getElementById('file-name').textContent === n, f, { timeout: 60000 });
     await waitState(page, 'ready', 60000);
-    assert.equal(await page.locator('#edit-btn').isVisible(), false, f);
+    assert.equal(await page.locator('#edit-btn').isVisible(), show[f], f);
   }
   await done(page);
 });
