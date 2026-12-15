@@ -110,12 +110,13 @@ test('편집 단추: DOCX에서 보이고, 편집을 켜면 도구줄(글 고치
   await done(page);
 });
 
-test('RTF·PPTX·DOC는 편집 단추가 없다(XLSX는 4-4부터 편집: e2e-xlsx-edit.mjs)', async () => {
+test('DOC는 편집 단추가 없다. PPTX는 4-5부터 편집 단추가 보인다(e2e-pptx-edit.mjs), XLSX는 4-4부터(e2e-xlsx-edit.mjs)', async () => {
   const page = await newPage();
-  for (const f of ['sample.pptx', 'sample.doc']) {
+  const show = { 'sample.pptx': true, 'sample.doc': false };
+  for (const f of Object.keys(show)) {
     await page.setInputFiles('#file-input', { name: f, mimeType: 'application/octet-stream', buffer: readFileSync(resolve(web, 'tests/fixtures', f)) });
     await waitState(page, 'ready', 60000);
-    assert.equal(await page.locator('#edit-btn').isVisible(), false, f);
+    assert.equal(await page.locator('#edit-btn').isVisible(), show[f], f);
   }
   await done(page);
 });
