@@ -1,0 +1,27 @@
+# ppt-rs 엔진 시험(4-5-0, docs/phase4/trial-pptrs.md). 본 작업 공간과 따로 짓는다.
+[workspace]
+
+[package]
+name = "pptrs-probe"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+getrandom = { version = "0.2", features = ["js"] }
+ppt-rs = { version = "=0.2.39", default-features = false, features = ["pdf-native"] }
+uuid = { version = "1", features = ["js"] }
+
+[[bin]]
+name = "probe"
+path = "src/main.rs"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "unwind"
+strip = true
