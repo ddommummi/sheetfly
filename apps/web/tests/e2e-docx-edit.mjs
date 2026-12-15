@@ -115,6 +115,8 @@ test('DOC는 편집 단추가 없다. PPTX는 4-5부터 편집 단추가 보인�
   const show = { 'sample.pptx': true, 'sample.doc': false };
   for (const f of Object.keys(show)) {
     await page.setInputFiles('#file-input', { name: f, mimeType: 'application/octet-stream', buffer: readFileSync(resolve(web, 'tests/fixtures', f)) });
+    // 앞 문서가 이미 'ready'라 상태만 보면 새 문서를 열기 전에 확인할 수 있다: 파일 이름이 바뀔 때까지 기다린다
+    await page.waitForFunction((n) => document.getElementById('file-name').textContent === n, f, { timeout: 60000 });
     await waitState(page, 'ready', 60000);
     assert.equal(await page.locator('#edit-btn').isVisible(), show[f], f);
   }

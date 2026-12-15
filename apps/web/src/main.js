@@ -96,7 +96,7 @@ async function openFile(file, password, fresh = false) {
     editor?.dispose(); editor = null; delete body.dataset.dirty; delete body.dataset.editing;
     docKind = kind; docMeta = { ...(res.meta ?? {}), openMs }; docFresh = fresh;
     // 편집은 HWP/HWPX(암호 문서 제외, docs/phase4/design.md 5절)와 DOCX(docs/phase4/design-docx.md),
-    // PDF 주석·폼(docs/phase4/design-pdf.md 4-3-2, 암호 문서도 된다). 구형·RTF·XLSX·PPTX는 읽기 전용이다.
+    // PDF 주석·폼(docs/phase4/design-pdf.md 4-3-2, 암호 문서도 된다). 구형·RTF는 읽기 전용이다.
     // XLSX 칸 편집(docs/phase4/design-xlsx.md): 엔진이 OOXML 통합 문서로 연 것만(구형 .xls·암호 문서는 읽기 전용)
     // PPTX 슬라이드 편집(docs/phase4/design-pptx.md): 직접 읽기(D-039)로 연 PPTX만(엔진으로 넘어간 것·구형 .ppt는 읽기 전용)
     const editable = (kind === 'hwp' && !docMeta.encrypted) || kind === 'docx' || kind === 'pdf' || !!docMeta.sheetEdit || !!docMeta.slideEdit;
