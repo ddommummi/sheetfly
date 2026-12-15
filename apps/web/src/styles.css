@@ -191,6 +191,23 @@ body[data-editing] .page { cursor: text; }
 body[data-editing] .page > img { user-select: none; }
 /* PDF 주석·폼 편집(4-3-2): 편집 층은 글 층처럼 쪽 px 크기로 놓고 --zoom으로 늘린다. 글 층 위에 있지만 평소에는 누름을 통과시킨다 */
 body[data-editing="pdf"] .page { cursor: auto; }
+/* PPTX 슬라이드 편집(4-5): 도형 고르기 테두리·손잡이, 그 자리 글 편집 상자 */
+body[data-editing="pptx"] .page { cursor: default; user-select: none; }
+body[data-editing="pptx"] .page > * { -webkit-user-drag: none; }
+.pe-hover { position: absolute; box-sizing: border-box; border: 1px solid color-mix(in srgb, var(--accent) 60%, transparent); pointer-events: none; z-index: 2; }
+.pe-sel { position: absolute; box-sizing: border-box; border: 1.5px solid var(--accent); pointer-events: none; z-index: 3; touch-action: none; }
+.pe-sel.fixed { border-style: dashed; }
+.pe-sel.fixed .pe-h, .pe-sel.text-on .pe-h { display: none; }
+.pe-h { position: absolute; width: 9px; height: 9px; margin: -5px 0 0 -5px; background: var(--surface); border: 1.5px solid var(--accent); border-radius: 2px; box-sizing: border-box; pointer-events: auto; touch-action: none; }
+.pe-h-nw { left: 0; top: 0; cursor: nwse-resize; } .pe-h-n { left: 50%; top: 0; cursor: ns-resize; } .pe-h-ne { left: 100%; top: 0; cursor: nesw-resize; }
+.pe-h-e { left: 100%; top: 50%; cursor: ew-resize; } .pe-h-se { left: 100%; top: 100%; cursor: nwse-resize; } .pe-h-s { left: 50%; top: 100%; cursor: ns-resize; }
+.pe-h-sw { left: 0; top: 100%; cursor: nesw-resize; } .pe-h-w { left: 0; top: 50%; cursor: ew-resize; }
+.pe-text { position: absolute; box-sizing: border-box; display: flex; flex-direction: column; z-index: 4; background: rgb(255 255 255 / 0.94); color: #000; outline: 2px solid var(--accent); outline-offset: 0;
+  line-height: 1.2; white-space: pre-wrap; overflow-wrap: break-word; cursor: text; user-select: text; font-family: sans-serif; }
+.pe-text.dark { background: rgb(28 30 34 / 0.94); color: #fff; }
+.pe-text > div { min-height: 1em; }
+.pe-text .pe-locked { opacity: 0.6; cursor: not-allowed; }
+.pe-text .pe-fld { background: color-mix(in srgb, var(--accent) 14%, transparent); border-radius: 2px; }
 .pdf-edit-layer { position: absolute; left: 0; top: 0; z-index: 2; transform-origin: 0 0; transform: scale(var(--zoom, 1)); pointer-events: none; }
 body[data-pdf-tool="ink"] .pdf-edit-layer, body[data-pdf-tool="text"] .pdf-edit-layer,
 body[data-pdf-tool="addContent"] .pdf-edit-layer, body[data-pdf-tool="area"] .pdf-edit-layer { pointer-events: auto; cursor: crosshair; touch-action: none; }

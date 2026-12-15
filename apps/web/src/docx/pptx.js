@@ -42,7 +42,7 @@ function applyMods(rgb, node) {
 const hex = (s) => (/^[0-9a-fA-F]{6}$/.test(s) ? [0, 2, 4].map((i) => parseInt(s.slice(i, i + 2), 16)) : null);
 
 class Ctx {
-  constructor(zip) { this.zip = zip; this.xmlCache = new Map(); this.relCache = new Map(); this.imgCache = new Map(); this.imgBytes = 0; this.warn = new Set(); this.shapeCount = 0; }
+  constructor(zip, imgCache) { this.zip = zip; this.xmlCache = new Map(); this.relCache = new Map(); this.imgCache = imgCache ?? new Map(); this.imgBytes = 0; this.warn = new Set(); this.shapeCount = 0; }
   async xml(p) { if (this.xmlCache.has(p)) return this.xmlCache.get(p); const t = await this.zip.text(p); const x = t ? parseXml(t) : null; this.xmlCache.set(p, x); return x; }
   async rels(p) {
     if (this.relCache.has(p)) return this.relCache.get(p);
@@ -137,7 +137,7 @@ async function buildParas(txBody, env, shapeCtx) {
   // shapeCtx: { chain: [listStyle...], masterKind, fontRefColor, scale, lnReduce }
   const paras = [];
   const counters = [];
-  for (const p of kids(txBody, 'p')) {
+  for (const [pi, p] of kids(txBody, 'p').entries()) {
     const pPr = kid(p, 'pPr');
     const lvl = Math.min(8, num(pPr?.a.lvl, 0));
     const props = paraProps(shapeCtx.chain, lvl, pPr);
@@ -145,7 +145,7 @@ async function buildParas(txBody, env, shapeCtx) {
     const runs = [];
     const endRPr = kid(p, 'endParaRPr');
     let flatText = '';
-    for (const r of p.c) {
+    for (const [ri, r] of p.c.entries()) {
       if (r.n === 'r' || r.n === 'fld' || r.n === 'br') {
         if (r.n === 'br') { runs.push({ type: 'line_break' }); continue; }
         const text = kid(r, 't')?.t ?? '';
@@ -153,7 +153,7 @@ async function buildParas(txBody, env, shapeCtx) {
         const rp = runProps([defRPr], kid(r, 'rPr'));
         const sz = num(rp.a.sz, 1800) * (shapeCtx.scale ?? 1);
         const color = (rp.k.solidFill ? colorOf(rp.k.solidFill, env) : null) ?? shapeCtx.fontRefColor ?? env.defaultText;
-        const run = { type: 'text', text, font_size_half_pt: Math.max(1, sz / 50) };
+        const run = { type: 'text', text, font_size_half_pt: Math.max(1, sz / 50), src: ri };   // src: 문단 안 자식 요소 번호(편집이 원래 조각과 짝짓는다)
         const fname = fontName(rp.k, env.theme, text); if (fname) run.font_name = fname;
         if (rp.a.b === '1') run.bold = true;
         if (rp.a.i === '1') run.italic = true;
@@ -165,7 +165,7 @@ async function buildParas(txBody, env, shapeCtx) {
         runs.push(run); flatText += text;
       }
     }
-    const el = { type: 'paragraph', content: runs };
+    const el = { type: 'paragraph', content: runs, src: pi };
     const algn = props.a.algn;
     el.alignment = algn === 'ctr' ? 'center' : algn === 'r' ? 'right' : algn === 'just' || algn === 'justLow' || algn === 'dist' ? 'justify' : 'left';
     const marL = num(props.a.marL, 0), indent = num(props.a.indent, 0);
@@ -208,12 +208,17 @@ function readXfrm(x) {
   return { x: num(off.a.x), y: num(off.a.y), cx: num(ext.a.cx), cy: num(ext.a.cy), flipH: x.a.flipH === '1', flipV: x.a.flipV === '1', rot: num(x.a.rot, 0) };
 }
 
-async function renderShapes(tree, level, env, out, T, depth) {
+// 편집 색인(ix, 슬라이드 자신의 도형만): 도형마다 출처 path(spTree 안 도형 순서, 그룹 안은 "3/1"), 절대 위치(EMU), 부모 변환 T, 그린 상자(el)를 남긴다.
+// 편집 모델(src/pptx/deck.js)은 같은 XML을 태그 토크나이저로 훑어 같은 순서로 요소를 찾는다(docs/phase4/design-pptx.md 4절 ①).
+const ixBox = (x, T) => (x ? { x: T.tx + T.sx * x.x, y: T.ty + T.sy * x.y, w: Math.max(0, T.sx * x.cx), h: Math.max(0, T.sy * x.cy) } : null);
+async function renderShapes(tree, level, env, out, T, depth, ix = null) {
   // level: { chain(placeholders' shapes), clrMap, rels, base, layoutShapes, masterShapes }
-  for (const { node, ph } of shapeList(tree)) {
+  for (const [si, { node, ph }] of shapeList(tree).entries()) {
     if (++env.ctx.shapeCount > MAX_SHAPES) { env.ctx.warn.add('도형이 너무 많아 일부만 그렸다'); return; }
+    const entry = ix ? { path: ix.prefix + si, kind: node.n, T, box: null, rot: 0, ph: !!ph } : null;
+    if (entry) ix.list.push(entry);
     if (node.n === 'grpSp') {
-      if (depth >= MAX_GROUP_DEPTH) continue;
+      if (depth >= MAX_GROUP_DEPTH) { if (entry) entry.lock = 'deep'; continue; }
       const x = kid(kid(node, 'grpSpPr'), 'xfrm');
       const off = kid(x, 'off'), ext = kid(x, 'ext'), cho = kid(x, 'chOff'), che = kid(x, 'chExt');
       let T2 = T;
@@ -221,11 +226,20 @@ async function renderShapes(tree, level, env, out, T, depth) {
         const sx = num(ext.a.cx) / num(che.a.cx), sy = num(ext.a.cy) / num(che.a.cy);
         T2 = { sx: T.sx * sx, sy: T.sy * sy, tx: T.tx + T.sx * (num(off.a.x) - num(cho.a.x) * sx), ty: T.ty + T.sy * (num(off.a.y) - num(cho.a.y) * sy) };
       }
-      await renderShapes(node, level, env, out, T2, depth + 1);
+      let sub = null;
+      if (entry) { const gx = readXfrm(x); entry.box = ixBox(gx, T); entry.rot = gx?.rot ?? 0; entry.kids = []; sub = { list: entry.kids, prefix: `${entry.path}/` }; }
+      await renderShapes(node, level, env, out, T2, depth + 1, sub);
       continue;
     }
-    if (node.n === 'cxnSp') { const sp = kid(node, 'spPr'); const x = readXfrm(kid(sp, 'xfrm')); if (!x) continue; const ln = lineOf(sp, env); const style = kid(node, 'style'); const lnRef = kid(style, 'lnRef'); const color = ln?.color ?? (lnRef ? colorOf(lnRef, env) : [0, 0, 0]); if (ln === null) continue; out.push({ type: 'text_box', ...boxOf(x, T), content: [], shape: 'line', flipH: x.flipH, flipV: x.flipV, stroke: { color: color ?? [0, 0, 0], w: ln?.w ?? 12700 } }); continue; }
-    if (node.n === 'graphicFrame') { await renderFrame(node, env, out, T); continue; }
+    if (node.n === 'cxnSp') {
+      const sp = kid(node, 'spPr'); const x = readXfrm(kid(sp, 'xfrm'));
+      if (entry) { entry.box = ixBox(x, T); entry.rot = x?.rot ?? 0; }
+      if (!x) continue;
+      const ln = lineOf(sp, env); const style = kid(node, 'style'); const lnRef = kid(style, 'lnRef'); const color = ln?.color ?? (lnRef ? colorOf(lnRef, env) : [0, 0, 0]); if (ln === null) continue;
+      out.push({ type: 'text_box', ...boxOf(x, T), content: [], shape: 'line', flipH: x.flipH, flipV: x.flipV, stroke: { color: color ?? [0, 0, 0], w: ln?.w ?? 12700 } });
+      continue;
+    }
+    if (node.n === 'graphicFrame') { await renderFrame(node, env, out, T, entry); continue; }
     // sp, pic
     const isPic = node.n === 'pic';
     const spPr = kid(node, 'spPr');
@@ -233,8 +247,10 @@ async function renderShapes(tree, level, env, out, T, depth) {
     let x = readXfrm(kid(spPr, 'xfrm'));
     let lay = null, mas = null;
     if (ph) { lay = findPlaceholder(level.layoutShapes, ph); mas = findPlaceholder(level.masterShapes, lay?.ph ?? ph); if (!x) x = readXfrm(kid(kid(lay?.node, 'spPr'), 'xfrm')) ?? readXfrm(kid(kid(mas?.node, 'spPr'), 'xfrm')); }
+    if (entry) { entry.box = ixBox(x, T); entry.rot = x?.rot ?? 0; }
     if (!x) continue;
     const box = { type: 'text_box', ...boxOf(x, T), content: [] };
+    if (entry) entry.el = box;
     // 채우기·선: 직접 지정 → (자리 표시자) 레이아웃·마스터 → 도형 스타일 참조
     const style = kid(node, 'style');
     const e2 = { ...env, phClr: null };
@@ -250,6 +266,7 @@ async function renderShapes(tree, level, env, out, T, depth) {
     if (geom !== 'rect' && !isPic) { box.shape = geom; const adj = kid(kid(kid(spPr, 'prstGeom'), 'avLst'), 'gd'); if (adj && /^adj/.test(adj.a.name ?? '')) box.adj = num((adj.a.fmla ?? '').replace('val ', ''), undefined); }
     if (isPic) {
       const blip = path(node, 'blipFill', 'blip');
+      if (entry && !blip?.a['r:embed']) entry.linked = true;   // 연결된(바깥) 그림은 바꾸지 않는다
       const rid = blip?.a['r:embed'];
       const rel = rid ? level.rels.get(rid) : null;
       const img = rel?.target ? await env.ctx.image(rel.target) : null;
@@ -281,6 +298,7 @@ async function renderShapes(tree, level, env, out, T, depth) {
       const fr = kid(style, 'fontRef');
       const fontRefColor = fr ? colorOf(fr, e2) : null;
       box.content = await buildParas(txBody, env, { chain: chain.filter(Boolean), scale, lnReduce, fontRefColor });
+      if (entry) { entry.text = true; if (kid(bodyPrs[2], 'prstTxWarp')) entry.warp = true; }
       box.anchor = bp.anchor ?? 't';
       box.fit = true;                                   // 대체 글꼴이 넓어 넘치면 글자를 줄여 맞춘다
       const ins = (k, d) => (bp[k] != null ? num(bp[k]) : d);
@@ -288,25 +306,45 @@ async function renderShapes(tree, level, env, out, T, depth) {
       if (bp.wrap === 'none') box.nowrap = true;
       if (!box.content.some((p) => p.content.length) && !box.fill && !box.stroke) continue;
     } else if (!box.fill && !box.stroke) continue;
+    if (entry && txBody) entry.text = true;
     out.push(box);
   }
 }
 function boxOf(x, T) { return { x_emu: T.tx + T.sx * x.x, y_emu: T.ty + T.sy * x.y, width_emu: Math.max(0, T.sx * x.cx), height_emu: Math.max(0, T.sy * x.cy), h_anchor: 'page', v_anchor: 'page' }; }
 
-async function renderFrame(node, env, out, T) {
-  const x = readXfrm(kid(node, 'xfrm')); if (!x) return;
+async function renderFrame(node, env, out, T, entry = null) {
+  const x = readXfrm(kid(node, 'xfrm'));
+  if (entry) { entry.box = ixBox(x, T); entry.rot = x?.rot ?? 0; }
+  if (!x) return;
   const tbl = path(node, 'graphic', 'graphicData', 'tbl');
+  if (entry && !tbl) entry.lock = 'object';
   if (!tbl) { const label = path(node, 'graphic', 'graphicData')?.c[0]?.n; out.push({ type: 'text_box', ...boxOf(x, T), content: [{ type: 'paragraph', alignment: 'center', content: [{ type: 'text', text: label === 'chart' ? '[차트]' : '[도표·개체]', font_size_half_pt: 24, color: [136, 136, 136] }] }], fill: [245, 245, 245], stroke: { color: [200, 200, 200], w: 9525 }, anchor: 'ctr', inset: [91440, 45720, 91440, 45720] }); env.ctx.warn.add('차트·도표는 표시하지 않고 자리 표시로 대신했다'); return; }
   const cols = kids(kid(tbl, 'tblGrid'), 'gridCol').map((g) => Math.max(1, num(g.a.w)));
   const rows = [];
-  for (const tr of kids(tbl, 'tr')) {
+  // 편집 색인: 칸마다 tr·tc 순서(병합으로 가려진 칸도 센다)와 대강의 위치(행 높이 h, 열 너비; 글이 넘쳐 늘어난 높이는 반영하지 않는다)
+  const gwIx = cols.reduce((a, b) => a + b, 0) || 1, kx = (T.sx * x.cx) / gwIx;
+  const colX = [0]; for (const c of cols) colX.push(colX[colX.length - 1] + c * kx);
+  if (entry) { entry.kind = 'tbl'; entry.cells = []; }
+  let rowY = 0;
+  for (const [tri, tr] of kids(tbl, 'tr').entries()) {
     const cells = [];
-    for (const tc of kids(tr, 'tc')) {
+    let ci = 0;
+    const rh = num(tr.a.h) * T.sy;
+    for (const [tci, tc] of kids(tr, 'tc').entries()) {
+      const span = Math.max(1, num(tc.a.gridSpan, 1));
+      let ixCell = null;
+      if (entry && tc.a.hMerge !== '1' && tc.a.vMerge !== '1' && ci < cols.length) {
+        const rs = Math.max(1, num(tc.a.rowSpan, 1));
+        let hh = 0; const trs = kids(tbl, 'tr'); for (let k = tri; k < Math.min(trs.length, tri + rs); k++) hh += num(trs[k].a.h) * T.sy;
+        entry.cells.push(ixCell = { r: tri, c: tci, box: { x: T.tx + T.sx * x.x + colX[ci], y: T.ty + T.sy * x.y + rowY, w: colX[Math.min(cols.length, ci + span)] - colX[ci], h: hh }, text: !!kid(tc, 'txBody') });
+      }
+      ci += tc.a.hMerge === '1' ? 1 : span;
       if (tc.a.hMerge === '1' || tc.a.vMerge === '1') continue;
       const txBody = kid(tc, 'txBody');
       const tcPr = kid(tc, 'tcPr');
       const content = txBody ? await buildParas(txBody, env, { chain: [kid(env.masterTx, 'otherStyle'), kid(txBody, 'lstStyle')].filter(Boolean) }) : [{ type: 'paragraph', content: [] }];
       const cell = { content: content.length ? content : [{ type: 'paragraph', content: [] }], col_span: Math.max(1, num(tc.a.gridSpan, 1)), row_span: Math.max(1, num(tc.a.rowSpan, 1)) };
+      if (ixCell) ixCell.el = cell;
       const f = fillOf(tcPr, env); if (f) cell.background_color = f;
       const b = {};
       for (const [k, nm] of [['left', 'lnL'], ['right', 'lnR'], ['top', 'lnT'], ['bottom', 'lnB']]) { const ln = lineOf({ c: [kid(tcPr, nm)].filter(Boolean) }, env); if (ln === null) b[k] = { style: 'none' }; else if (ln?.color) b[k] = { style: 'single', size: Math.max(2, Math.round((ln.w ?? 12700) / 12700 * 8)), color: ln.color }; }
@@ -314,29 +352,34 @@ async function renderFrame(node, env, out, T) {
       cells.push(cell);
     }
     rows.push({ cells, height_emu: num(tr.a.h) });
+    rowY += rh;
   }
   const gw = cols.reduce((a, b) => a + b, 0) || 1;
   const table = { type: 'table', column_widths_twips: cols.map((c) => Math.round(c * (T.sx * x.cx / gw) / EMU_PER_TWIP)), rows, cell_padding_twips: { left_twips: 144, right_twips: 144, top_twips: 72, bottom_twips: 72 }, border: { top: GRIDL, bottom: GRIDL, left: GRIDL, right: GRIDL, inside_h: GRIDL, inside_v: GRIDL } };
   for (const r of table.rows) for (const c of r.cells) c.width_twips = undefined;
   out.push({ type: 'text_box', ...boxOf(x, T), content: [table], inset: [0, 0, 0, 0] });
+  if (entry) entry.el = out[out.length - 1];
 }
 const GRIDL = { style: 'single', size: 4, color: [160, 160, 160] };
 
 // ── 슬라이드 ──
+// opts(편집, 4-5): zip — 덧칠 층을 거치는 ZIP(openZip과 같은 모양), only — 이 슬라이드 부품만 읽는다,
+//   index — 슬라이드마다 편집 색인을 낸다(slides[k] = { part, shapes }), imgCache — 다시 읽을 때 그림 디코딩을 되풀이하지 않는다.
 export async function parsePptx(bytes, opts = {}) {
-  const zip = openZip(bytes);
-  const ctx = new Ctx(zip);
+  const zip = opts.zip ?? openZip(bytes);
+  const ctx = new Ctx(zip, opts.imgCache);
   const pres = await ctx.xml('ppt/presentation.xml');
   if (!pres) throw new Error('pptx: no presentation.xml');
   const sz = kid(pres, 'sldSz');
   const W = num(sz?.a.cx, 12192000), H = num(sz?.a.cy, 6858000);
   const presRels = await ctx.rels('ppt/presentation.xml');
   const slideIds = kids(kid(pres, 'sldIdLst'), 'sldId').slice(0, MAX_SLIDES);
-  const sections = [];
+  const sections = [], slides = [];
   const themeCache = new Map();
   for (const sid of slideIds) {
     const rel = presRels.get(sid.a['r:id']); if (!rel?.target) continue;
     const slidePath = rel.target;
+    if (opts.only != null && slidePath !== opts.only) continue;
     const slide = await ctx.xml(slidePath); if (!slide) continue;
     const srels = await ctx.rels(slidePath);
     const layoutRel = [...srels.values()].find((r) => r.type.endsWith('/slideLayout'));
@@ -362,14 +405,15 @@ export async function parsePptx(bytes, opts = {}) {
     // 마스터·레이아웃의 장식(자리 표시자가 아닌 도형)을 먼저 깐다
     if (showMaster && mTree) await renderShapes({ c: mTree.c.filter((n) => !path(n, 'nvSpPr', 'nvPr', 'ph') && !path(n, 'nvPicPr', 'nvPr', 'ph')) }, { rels: mrels, layoutShapes: [], masterShapes: [] }, env, elements, ident, 0);
     if (showMaster && lTree && layout?.a.showMasterSp !== '0') await renderShapes({ c: lTree.c.filter((n) => !path(n, 'nvSpPr', 'nvPr', 'ph') && !path(n, 'nvPicPr', 'nvPr', 'ph')) }, { rels: lrels, layoutShapes: [], masterShapes: [] }, env, elements, ident, 0);
-    await renderShapes(sTree, { rels: srels, layoutShapes, masterShapes }, env, elements, ident, 0);
+    const ix = opts.index ? { list: [], prefix: '' } : null;
+    await renderShapes(sTree, { rels: srels, layoutShapes, masterShapes }, env, elements, ident, 0, ix);
+    if (ix) slides.push({ part: slidePath, shapes: ix.list });
     sections.push({
       title: path(slide, 'cSld') && kid(path(slide, 'cSld'), 'spTree') ? undefined : undefined,
       elements, break_type: 'next_page', background_color: background ?? [255, 255, 255],
       page_setup: { width_twips: Math.round(W / EMU_PER_TWIP), height_twips: Math.round(H / EMU_PER_TWIP), margin_top_twips: 0, margin_bottom_twips: 0, margin_left_twips: 0, margin_right_twips: 0, header_distance_twips: 0, footer_distance_twips: 0 },
     });
   }
-  void opts;
   if (!sections.length) throw new Error('pptx: no slides');
-  return { ir: { metadata: { format: 'pptx' }, sections }, warnings: [...ctx.warn] };
+  return { ir: { metadata: { format: 'pptx' }, sections }, warnings: [...ctx.warn], slides: opts.index ? slides : undefined, width: W, height: H };
 }

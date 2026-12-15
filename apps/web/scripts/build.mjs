@@ -4,6 +4,7 @@
 //   dist/assets/pdfworker-<hash>.js, pdfeditor-<hash>.js(4-3-2), dist/assets/pdfdata-<hash>/{cmaps,standard_fonts,wasm,iccs}/  ← PDF(4-3-1, 지연 로딩)
 //   dist/assets/pdfpages-<hash>.js, pdfedit-<hash>.wasm  ← PDF 쪽 정리(4-3-3, PDFium, 쪽 정리를 적용할 때만)
 //   dist/assets/xlsxedit-<hash>.js, xlsxeditor-<hash>.js, xlsxcalc-<hash>.wasm  ← XLSX 칸 편집(4-4, 편집을 켤 때만; 계산기는 수식이 있을 때만)
+//   dist/assets/pptxedit-<hash>.js, pptxeditor-<hash>.js  ← PPTX 슬라이드 편집(4-5, 편집을 켤 때만)
 //   dist/{LICENSE,NOTICE,THIRD_PARTY_LICENSES}.txt  ← 최소화로 소스 주석이 사라지므로 별도 파일로 제공 (PRD 8.3)
 import { build } from 'esbuild';
 import { pdfDataFiles, pdfjsDir } from './pdf-data.mjs';
@@ -41,6 +42,8 @@ const result = await build({
     pdfeditor: join(web, 'src/pdf-editor.js'), // PDF 주석·폼 편집 화면(4-3-2, 지연 로딩): PDF에서 편집을 누를 때만 받는다
     xlsxedit: join(web, 'src/xlsx-edit.js'),     // XLSX 칸 편집 계층(4-4, Worker 쪽, 지연 로딩): 편집을 켤 때만 받는다
     xlsxeditor: join(web, 'src/xlsx-editor.js'), // XLSX 격자 편집 화면(4-4, 지연 로딩)
+    pptxedit: join(web, 'src/pptx-edit.js'),     // PPTX 편집 계층(4-5, Worker 쪽, 지연 로딩)
+    pptxeditor: join(web, 'src/pptx-editor.js'), // PPTX 슬라이드 편집 화면(4-5, 지연 로딩)
     pdfpages: join(web, 'src/pdf/pages.js'),   // PDF 쪽 정리 엔진 붙임(4-3-3, PDFium, 지연 로딩): 쪽 정리를 적용할 때만 받는다
     theme: join(web, 'src/theme.js'),
     styles: join(web, 'src/styles.css'),
@@ -116,7 +119,7 @@ try {
 const fill = (s) => s
   .replaceAll('%MAIN%', out.main).replaceAll('%WORKER%', out.worker).replaceAll('%THEME%', out.theme)
   .replaceAll('%CSS%', out.styles).replaceAll('%WASM%', out.wasm)
-  .replaceAll('%EDITOR%', out.editor).replaceAll('%HWP_EDIT%', out.hwpedit).replaceAll('%DOCX_EDIT%', out.docxedit).replaceAll('%DOCX_WORKER%', out.docxworker).replaceAll('%DOCX_WASM%', out.docxwasm).replaceAll('%PDF_WORKER%', out.pdfworker).replaceAll('%PDF_DATA%', out.pdfdata).replaceAll('%PDF_EDITOR%', out.pdfeditor).replaceAll('%PDF_PAGES%', out.pdfpages).replaceAll('%PDF_PAGES_WASM%', out.pdfpageswasm).replaceAll('%PDF_FONT%', out.pdffont).replaceAll('%XLSX_EDIT%', out.xlsxedit).replaceAll('%XLSX_EDITOR%', out.xlsxeditor).replaceAll('%XLSX_CALC_WASM%', out.xlsxcalcwasm).replaceAll('%BUILD_INFO%', buildInfo);
+  .replaceAll('%EDITOR%', out.editor).replaceAll('%HWP_EDIT%', out.hwpedit).replaceAll('%DOCX_EDIT%', out.docxedit).replaceAll('%DOCX_WORKER%', out.docxworker).replaceAll('%DOCX_WASM%', out.docxwasm).replaceAll('%PDF_WORKER%', out.pdfworker).replaceAll('%PDF_DATA%', out.pdfdata).replaceAll('%PDF_EDITOR%', out.pdfeditor).replaceAll('%PDF_PAGES%', out.pdfpages).replaceAll('%PDF_PAGES_WASM%', out.pdfpageswasm).replaceAll('%PDF_FONT%', out.pdffont).replaceAll('%XLSX_EDIT%', out.xlsxedit).replaceAll('%XLSX_EDITOR%', out.xlsxeditor).replaceAll('%XLSX_CALC_WASM%', out.xlsxcalcwasm).replaceAll('%PPTX_EDIT%', out.pptxedit).replaceAll('%PPTX_EDITOR%', out.pptxeditor).replaceAll('%BUILD_INFO%', buildInfo);
 for (const f of ['index.html', 'licenses.html', '404.html']) {
   writeFileSync(join(dist, f), fill(readFileSync(join(web, f), 'utf8')));
 }

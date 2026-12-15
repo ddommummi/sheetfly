@@ -126,6 +126,23 @@ jobs:
           sh ../../tools/xlsx-edit/fetch-xlsx-corpus.sh "$RUNNER_TEMP/xcorpus"
           npm run test:xlsx-edit-corpus -- "$RUNNER_TEMP/xcorpus" --calc
 
+      - name: "PPTX 편집 단위 시험 (도형 색인, 글 고치기·필드·줄바꿈·잠긴 문단, 옮기기·그룹 좌표, 표 칸, 그림 바꾸기, 되돌리기, 저장 확인 — Node)"
+        working-directory: apps/web
+        run: npm run test:pptx-edit
+
+      - name: "PPTX 편집 E2E (고르기·끌어 옮기기·되돌리기, 글 고치기, 굵게, 그림 바꾸기, 다운로드 저장본 확인, 편집 모듈 지연 로딩, 외부 요청·CSP 위반 0)"
+        working-directory: apps/web
+        run: npm run test:pptx-edit-e2e
+
+      - name: "PPTX 편집 크래시 시험 (Apache POI·python-pptx 공개 시험 파일, 무작위 편집·저장·다시 읽기, 고치지 않은 부분 바이트 같음, python-pptx로 열림)"
+        working-directory: apps/web
+        timeout-minutes: 15
+        run: |
+          sh ../../tools/pptx-edit/fetch-pptx-corpus.sh "$RUNNER_TEMP/pcorpus"
+          python3 -m venv "$RUNNER_TEMP/pyp" && "$RUNNER_TEMP/pyp/bin/pip" install --quiet python-pptx==1.0.2
+          export PATH="$RUNNER_TEMP/pyp/bin:$PATH"
+          for s in 1 2; do npm run test:pptx-edit-corpus -- "$RUNNER_TEMP/pcorpus" --seed "$s" --ops 10 --pyp; done
+
       - name: 배포물 라이선스 검사 (LGPL 개발 의존성·GPL 글꼴이 dist에 없음)
         working-directory: apps/web
         run: npm run check:dist

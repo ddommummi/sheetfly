@@ -51,8 +51,12 @@ export const partText = async (u8, e) => td.decode(await readPart(u8, e));
 
 /** changes: Map(이름 → 새 바이트). 나머지 부품은 원본 바이트(지역 헤더 + 압축 데이터)를 그대로 복사한다. */
 // changes: 이름 → 새 바이트. 값이 null이면 그 항목을 뺀다(XLSX calcChain 지우기, 4-4).
+// ZIP에 없는 이름은 새 항목으로 끝에 덧붙인다(PPTX 그림 바꾸기의 새 미디어 부품, 4-5).
 export async function rewriteZip(u8, changes) {
-  const entries = readZip(u8).entries.filter((e) => !(changes.has(e.name) && changes.get(e.name) === null));
+  const all = readZip(u8).entries;
+  const have = new Set(all.map((e) => e.name));
+  const entries = all.filter((e) => !(changes.has(e.name) && changes.get(e.name) === null));
+  for (const [name, data] of changes) if (data != null && !have.has(name)) entries.push({ name, added: true, cd: newCd(name) });
   const locals = [], cds = [];
   let off = 0;
   for (const e of entries) {
@@ -78,4 +82,13 @@ export async function rewriteZip(u8, changes) {
   const ev = new DataView(out.buffer, o);
   ev.setUint32(0, 0x06054b50, true); ev.setUint16(8, entries.length, true); ev.setUint16(10, entries.length, true); ev.setUint32(12, cdLen, true); ev.setUint32(16, cdStart, true);
   return out;
+}
+
+/** 새 항목의 중앙 디렉터리 레코드(크기·CRC·위치는 rewriteZip이 채운다). 시각은 1980-01-01 00:00(DOS 시각의 0). */
+function newCd(name) {
+  const nm = te.encode(name), cd = new Uint8Array(46 + nm.length), v = new DataView(cd.buffer);
+  v.setUint32(0, 0x02014b50, true); v.setUint16(4, 20, true); v.setUint16(6, 20, true); v.setUint16(8, 0x0800, true); v.setUint16(10, 8, true);
+  v.setUint16(12, 0, true); v.setUint16(14, 0x21, true); v.setUint16(28, nm.length, true);
+  cd.set(nm, 46);
+  return cd;
 }
